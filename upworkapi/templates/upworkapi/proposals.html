@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+
+{% load humanize %}
+
+{% block header_container %}container-fluid market-wide{% endblock %}
+{% block page_container %}container-fluid market-wide{% endblock %}
+
+{% block description %}Every job post you applied to: where your bid stood against the other applicants, and who got hired.{% endblock %}
+
+{% block body %}
+<style>
+  .market-wide { max-width: 1680px; margin-left: auto; margin-right: auto; padding-left: 2rem; padding-right: 2rem; }
+  .data-table { font-variant-numeric: tabular-nums; }
+  .data-table th { vertical-align: bottom; white-space: nowrap; border-top: 0; font-weight: 600; }
+  .data-table td { vertical-align: top; }
+  .data-table .num { text-align: right; white-space: nowrap; width: 1%; padding-left: 1.25rem; }
+  .data-table .txt { white-space: nowrap; width: 1%; padding-left: 1.25rem; }
+  .data-table .sub { display: block; font-size: 80%; color: #6c757d; font-weight: normal; }
+  .kpi .value { font-size: 1.8rem; font-weight: 600; line-height: 1.1; }
+  .kpi .label { color: #6c757d; font-size: 85%; }
+  .ratio-good { color: #14a800; font-weight: 600; }
+  .ratio-warn { color: #b8860b; font-weight: 600; }
+  .ratio-bad { color: #d9534f; font-weight: 600; }
+  .badge-won { background: #14a800; color: #fff; }
+  .badge-lost { background: #e57373; color: #fff; }
+  .badge-no_hire { background: #adb5bd; color: #fff; }
+  .badge-open { background: #17a2b8; color: #fff; }
+  .badge-withdrawn { background: #6c757d; color: #fff; }
+  .bar { height: 8px; border-radius: 4px; background: #e9ecef; overflow: hidden; min-width: 90px; }
+  .bar > span { display: block; height: 100%; background: #14a800; }
+</style>
+
+<div class="row">
+  <div class="col-lg-12">
+    <div class="d-flex flex-wrap align-items-baseline justify-content-between">
+      <h3>My Proposals</h3>
+      <a class="btn btn-sm btn-link" href="?refresh=1">Reload from Upwork</a>
+    </div>
+
+    {% if summary %}
+    {% with a=summary.all r=summary.recent p=summary.position %}
+    <p class="text-muted small">
+      {{ a.total|intcomma }} proposals since {{ summary.first|date:"M Y" }}, from Upwork's API
+      (your proposals plus each job's public activity). The applicant breakdown and average applicant
+      stats on the website are only given to the client by the API, so they are not here.
+    </p>
+
+    <div class="row mb-3">
+      <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
+        <div class="value">{{ r.sent }}</div>
+        <div class="label">Proposals sent, last {{ summary.recent_months }} months<span class="d-block">{{ a.sent|intcomma }} all time</span></div>
+      </div></div></div>
+      <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
+        <div class="value">{{ r.won }} <small class="text-muted">({{ r.win_rate|default:0 }}%)</small></div>
+        <div class="label">Hired, last {{ summary.recent_months }} months<span class="d-block">{{ a.won }} of {{ a.sent|intcomma }} all time ({{ a.win_rate|default:0 }}%)</span></div>
+      </div></div></div>
+      <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
+        <div class="value">{{ r.lost }}</div>
+        <div class="label">Someone else was hired, last {{ summary.recent_months }} months<span class="d-block">{{ r.no_hire }} closed with no hire</span></div>
+      </div></div></div>
+      <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
+        <div class="value">{% if p.median_ratio %}{{ p.median_ratio|floatformat:1 }}×{% else %}–{% endif %}</div>
+        <div class="label">Your bid vs the job's average bid (median)<span class="d-block">{{ p.count }} hourly jobs with bid data</span></div>
+      </div></div></div>
+    </div>
+
+    {% if summary.advice %}
+    <div class="card mb-3"><div class="card-body">
+      <h5>What this says</h5>
+      <ul class="mb-0">{% for line in summary.advice %}<li>{{ line }}</li>{% endfor %}</ul>
+    </div></div>
+    {% endif %}
+
+    <div class="row">
+      <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
+        <h5>Bid position and who got hired</h5>
+        <p class="small text-muted mb-2">Hourly jobs where Upwork shows the average bid ({{ p.count }}). Upwork gives these numbers only while a proposal is active, so older and archived proposals are missing.</p>
+        <table class="table table-sm data-table mb-0">
+          <thead><tr><th>Your bid</th><th class="num">Jobs</th><th class="num">You hired</th><th class="num">Other hired</th><th class="txt">You got the hire</th></tr></thead>
+          <tbody>
+          {% for b in summary.buckets %}
+            <tr>
+              <td>{{ b.label }}</td>
+              <td class="num">{{ b.count }}</td>
+              <td class="num">{{ b.won }}</td>
+              <td class="num">{{ b.lost }}</td>
+              <td class="txt">{% if b.share_of_hires is not None %}<div class="d-flex align-items-center"><div class="bar mr-2"><span style="width: {{ b.share_of_hires }}%"></span></div>{{ b.share_of_hires }}%</div>{% else %}<span class="text-muted">–</span>{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if p.median_interviewed_bid %}
+        <p class="small mt-2 mb-0">Median bid of people the clients interviewed: <strong>${{ p.median_interviewed_bid|floatformat:2 }}/hr</strong>; your median bid on those jobs was {{ p.median_ratio_interviewed|floatformat:1 }}× that ({{ p.interviewed_count }} jobs).</p>
+        {% endif %}
+      </div></div></div>
+
+      <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
+        <h5>Proposals per year</h5>
+        <div id="proposals_years" style="height: 260px"></div>
+      </div></div></div>
+    </div>
+
+    <div class="card mb-3"><div class="card-body">
+      <h5>Job posts you applied to, last {{ summary.recent_months }} months</h5>
+      <p class="small text-muted">"Avg bid" and "Interviewed" are the job's average bid across all applicants and the average bid of those invited to interview. Colours: green up to 1.2× the average, amber up to 2×, red above.</p>
+      <div class="table-responsive">
+      <table class="table table-sm table-hover data-table">
+        <thead><tr>
+          <th>Job post</th><th class="txt">Applied</th><th class="num">Your bid</th><th class="num">Avg bid</th>
+          <th class="num">Interviewed</th><th class="num">vs avg</th><th class="num">Interviews</th><th class="num">Hires</th>
+          <th class="txt">Outcome</th><th class="txt">Client last active</th>
+        </tr></thead>
+        <tbody>
+        {% for row in summary.rows %}
+          <tr>
+            <td>
+              {% if row.url %}<a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}
+              <span class="sub">{{ row.status }}{% if row.reason %} · {{ row.reason }}{% endif %}{% if row.viewed %} · viewed by client{% endif %}</span>
+            </td>
+            <td class="txt">{{ row.created|date:"M j, Y" }}</td>
+            <td class="num">${{ row.bid|floatformat:2|intcomma }}<span class="sub">{% if row.type == "fixed" %}fixed{% else %}/hr{% endif %}</span></td>
+            <td class="num">{% if row.avg_bid %}${{ row.avg_bid|floatformat:2 }}<span class="sub">${{ row.min_bid|floatformat:0 }}–{{ row.max_bid|floatformat:0 }}</span>{% else %}<span class="text-muted">–</span>{% endif %}</td>
+            <td class="num">{% if row.interviewed_bid %}${{ row.interviewed_bid|floatformat:2 }}{% else %}<span class="text-muted">–</span>{% endif %}</td>
+            <td class="num">{% if row.ratio %}<span class="ratio-{{ row.ratio_tone }}">{{ row.ratio|floatformat:1 }}×</span>{% else %}<span class="text-muted">–</span>{% endif %}</td>
+            <td class="num">{{ row.interviews }}</td>
+            <td class="num">{{ row.job_hires }}</td>
+            <td class="txt"><span class="badge badge-{{ row.outcome }}">{{ row.outcome_label }}</span></td>
+            <td class="txt">{% if row.client_days is not None %}{{ row.client_days }} days ago{% else %}<span class="text-muted">–</span>{% endif %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="10" class="text-muted">No proposals in the last {{ summary.recent_months }} months.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div></div>
+
+    <div class="row">
+      <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
+        <h5>By year</h5>
+        <table class="table table-sm data-table mb-0">
+          <thead><tr><th>Year</th><th class="num">Sent</th><th class="num">Hired</th><th class="num">Win rate</th><th class="num">Other hired</th><th class="num">No hire</th><th class="num">Median hourly bid</th></tr></thead>
+          <tbody>
+          {% for y in summary.years reversed %}
+            <tr>
+              <td>{{ y.year }}</td><td class="num">{{ y.sent }}</td><td class="num">{{ y.won }}</td>
+              <td class="num">{{ y.win_rate|default:0 }}%</td><td class="num">{{ y.lost }}</td><td class="num">{{ y.no_hire }}</td>
+              <td class="num">{% if y.median_hourly_bid %}${{ y.median_hourly_bid|floatformat:2 }}{% else %}–{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div></div></div>
+      <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
+        <h5>Why proposals were closed</h5>
+        <table class="table table-sm data-table mb-0">
+          <thead><tr><th>Reason</th><th class="num">Proposals</th></tr></thead>
+          <tbody>
+          {% for reason, n in summary.reasons %}<tr><td>{{ reason }}</td><td class="num">{{ n }}</td></tr>{% empty %}<tr><td colspan="2" class="text-muted">None given.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        <p class="small text-muted mt-2 mb-0">"Outcome" is worked out from the job: if it hired someone and it wasn't you, it shows "Someone else was hired".</p>
+      </div></div></div>
+    </div>
+    {% endwith %}
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block js_extra %}
+{% if summary %}
+{{ chart_data|json_script:"proposals-data" }}
+<script>
+  $(function () {
+    var d = JSON.parse(document.getElementById('proposals-data').textContent);
+    Highcharts.chart('proposals_years', {
+      chart: { type: 'column' }, title: { text: null },
+      xAxis: { categories: d.years.map(function (r) { return String(r[0]); }) },
+      yAxis: [{ title: { text: 'Proposals' }, allowDecimals: false },
+              { title: { text: 'Median hourly bid ($)' }, opposite: true }],
+      series: [
+        { name: 'Sent', data: d.years.map(function (r) { return r[1]; }), color: '#adb5bd' },
+        { name: 'Hired', data: d.years.map(function (r) { return r[2]; }), color: '#14a800' },
+        { name: 'Median hourly bid', type: 'line', yAxis: 1, data: d.bids.map(function (r) { return r[1]; }), color: '#17a2b8' }
+      ]
+    });
+  });
+</script>
+{% endif %}
+{% endblock %}

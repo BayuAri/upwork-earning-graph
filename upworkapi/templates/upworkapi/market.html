@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+
+{% load humanize %}
+
+{% block header_container %}container-fluid market-wide{% endblock %}
+{% block page_container %}container-fluid market-wide{% endblock %}
+
+{% block description %}Market demand, budgets and competition for one skill, from live Upwork job postings.{% endblock %}
+
+{% block body %}
+<style>
+  .market-wide { max-width: 1680px; margin-left: auto; margin-right: auto; padding-left: 2rem; padding-right: 2rem; }
+  .kpi .card-body { padding: 1rem; }
+  .kpi-value { font-size: 1.6rem; font-weight: 600; }
+  .kpi-label { color: #6c757d; font-size: .85rem; }
+  .market-chart { width: 100%; min-height: 320px; }
+</style>
+<div class="row">
+  <div class="col-lg-12">
+    <h3>Market Data: {{ label }}</h3>
+    <div class="mb-2">
+      {% for key, p in presets.items %}
+        <a class="btn btn-sm {% if key == preset %}btn-success{% else %}btn-outline-success{% endif %} mb-1"
+           href="?preset={{ key }}">{{ p.label }}</a>
+      {% endfor %}
+    </div>
+    <p><a class="btn btn-sm btn-dark" href="{% url 'market_verdict' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}"><i class="fa fa-fire"></i> See the insight, hot jobs and scam alerts</a></p>
+    <form class="form-inline mb-3" method="get">
+      <input type="text" class="form-control mr-sm-2 mb-2 col-lg-5" name="q" value="{{ query }}"
+             placeholder="Custom search, e.g. playwright OR cypress (overrides the preset)">
+      <button type="submit" class="btn btn-success mb-2">Analyze</button>
+    </form>
+
+    {% if insight %}
+    <p class="text-muted small">
+      {{ insight.total_count|intcomma }} jobs matched the search in the last {{ insight.days }} days;
+      {{ insight.fetched|intcomma }} were read{% if not insight.complete %} (newest first, so older days are undercounted){% endif %}
+      {% if insight.sample_size != insight.fetched %}and {{ insight.sample_size|intcomma }} are relevant by title or skills{% endif %}. Data is cached for one hour and only aggregates are shown.
+    </p>
+
+    <div class="row">
+      <div class="col-sm-6 col-lg-3 mb-3"><div class="card kpi"><div class="card-body">
+        <div class="kpi-label">Jobs posted, last 7 days</div>
+        <div class="kpi-value">{{ insight.last7|intcomma }}</div>
+        <div class="small {% if insight.trend_pct and insight.trend_pct >= 0 %}text-success{% else %}text-danger{% endif %}">
+          {% if insight.trend_pct is not None %}{{ insight.trend_pct }}% vs previous 7 days{% else %}No previous week to compare{% endif %}
+        </div>
+      </div></div></div>
+      <div class="col-sm-6 col-lg-3 mb-3"><div class="card kpi"><div class="card-body">
+        <div class="kpi-label">Median hourly budget (max)</div>
+        <div class="kpi-value">{% if insight.hourly_budget %}${{ insight.hourly_budget.median }}/hr{% else %}–{% endif %}</div>
+        <div class="small text-muted">{% if insight.hourly_budget %}Middle 50%: ${{ insight.hourly_budget.p25 }} – ${{ insight.hourly_budget.p75 }}{% endif %}</div>
+      </div></div></div>
+      <div class="col-sm-6 col-lg-3 mb-3"><div class="card kpi"><div class="card-body">
+        <div class="kpi-label">Median fixed-price budget</div>
+        <div class="kpi-value">{% if insight.fixed_budget %}${{ insight.fixed_budget.median|intcomma }}{% else %}–{% endif %}</div>
+        <div class="small text-muted">{% if insight.fixed_budget %}Middle 50%: ${{ insight.fixed_budget.p25|intcomma }} – ${{ insight.fixed_budget.p75|intcomma }}{% endif %}</div>
+      </div></div></div>
+      <div class="col-sm-6 col-lg-3 mb-3"><div class="card kpi"><div class="card-body">
+        <div class="kpi-label">Median applicants per job</div>
+        <div class="kpi-value">{{ insight.applicants_median|default:"–" }}</div>
+        <div class="small text-muted">{{ insight.verified_share }}% of clients payment-verified</div>
+      </div></div></div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-8 mb-3"><div class="card"><div class="card-body">
+        <h5>Demand: jobs posted per day</h5>
+        <div id="market_daily" class="market-chart"></div>
+      </div></div></div>
+      <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
+        <h5>Competition: applicants per job</h5>
+        <div id="market_applicants" class="market-chart"></div>
+      </div></div></div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-12 mb-3"><div class="card"><div class="card-body">
+        <h5>Skills clients ask for alongside {{ label }}</h5>
+        <p class="small text-muted mb-2">
+          Rate premium compares the median hourly budget of jobs that mention a skill with the median of all hourly jobs
+          (${{ insight.hourly_budget.median|default:"–" }}/hr). {{ insight.hourly_no_budget_share }}% of hourly jobs state no budget.
+        </p>
+        <table class="table table-sm">
+          <thead><tr><th>Skill</th><th class="text-right">Jobs</th><th class="text-right">Share</th>
+            <th class="text-right">Median hourly</th><th class="text-right">Rate premium</th><th class="text-right">Median applicants</th></tr></thead>
+          <tbody>
+          {% for s in insight.skills %}
+            <tr>
+              <td>{{ s.name }}</td>
+              <td class="text-right">{{ s.jobs }}</td>
+              <td class="text-right">{{ s.share }}%</td>
+              <td class="text-right">{% if s.median_hourly %}${{ s.median_hourly }}{% else %}–{% endif %}</td>
+              <td class="text-right {% if s.rate_premium and s.rate_premium > 0 %}text-success{% elif s.rate_premium and s.rate_premium < 0 %}text-danger{% endif %}">
+                {% if s.rate_premium is not None %}{% if s.rate_premium > 0 %}+{% endif %}{{ s.rate_premium }}%{% else %}–{% endif %}
+              </td>
+              <td class="text-right">{{ s.median_applicants|default:"–" }}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div></div></div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
+        <h5>Client quality</h5>
+        <table class="table table-sm mb-0">
+          <tr><td>Payment verified</td><td class="text-right">{{ insight.verified_share }}%</td></tr>
+          <tr><td>Has hired before</td><td class="text-right">{{ insight.hired_before_share }}%</td></tr>
+          <tr><td>Median lifetime spend</td><td class="text-right">{% if insight.client_spend %}${{ insight.client_spend.median|intcomma }}{% else %}–{% endif %}</td></tr>
+          <tr><td>Hourly / fixed</td><td class="text-right">{{ insight.hourly_share }}% / {{ insight.fixed_share }}%</td></tr>
+        </table>
+      </div></div></div>
+      <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
+        <h5>Experience level asked</h5>
+        <div id="market_experience" class="market-chart"></div>
+      </div></div></div>
+      <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
+        <h5>Where clients are</h5>
+        <div id="market_countries" class="market-chart"></div>
+      </div></div></div>
+    </div>
+
+    <div class="card mb-4"><div class="card-body">
+      <h5>Best opportunities right now</h5>
+      <p class="small text-muted mb-2">Score = budget relative to the market × client quality (verified, hire rate, spend, rating) ÷ competition.</p>
+      <table class="table table-sm">
+        <thead><tr><th>Job</th><th>Budget</th><th class="text-right">Applicants</th><th class="text-right">Client spend</th><th class="text-right">Heat</th></tr></thead>
+        <tbody>
+        {% for j in insight.opportunities %}
+          <tr>
+            <td>{% if j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}
+              <div class="small text-muted">{{ j.experience|title }}{% if j.duration %} · {{ j.duration }}{% endif %} · {{ j.client_country }}</div></td>
+            <td>{% if j.type == "FIXED" %}${{ j.fixed_amount|floatformat:0|intcomma }} fixed{% elif j.hourly_max %}${{ j.hourly_min|default:j.hourly_max|floatformat:0 }}–{{ j.hourly_max|floatformat:0 }}/hr{% else %}Hourly, no budget{% endif %}</td>
+            <td class="text-right">{{ j.applicants }}</td>
+            <td class="text-right">${{ j.client_spent|floatformat:0|intcomma }}</td>
+            <td class="text-right">{{ j.score }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block js_extra %}
+{% if insight %}
+{{ chart_data|json_script:"market-data" }}
+<script>
+  $(function () {
+    var d = JSON.parse(document.getElementById('market-data').textContent);
+    Highcharts.chart('market_daily', {
+      chart: { type: 'column' }, title: { text: null }, legend: { enabled: false },
+      xAxis: { categories: d.daily.map(function (r) { return r[0].slice(5); }) },
+      yAxis: { title: { text: 'Jobs' }, allowDecimals: false },
+      series: [{ name: 'Jobs posted', data: d.daily.map(function (r) { return r[1]; }), color: '#14a800' }]
+    });
+    Highcharts.chart('market_applicants', {
+      chart: { type: 'column' }, title: { text: null }, legend: { enabled: false },
+      xAxis: { categories: d.applicants.map(function (r) { return r[0]; }), title: { text: 'Applicants' } },
+      yAxis: { title: { text: 'Jobs' }, allowDecimals: false },
+      series: [{ name: 'Jobs', data: d.applicants.map(function (r) { return r[1]; }), color: '#6c757d' }]
+    });
+    Highcharts.chart('market_experience', {
+      chart: { type: 'pie' }, title: { text: null },
+      series: [{ name: 'Jobs', data: d.experience.map(function (r) { return { name: r[0].replace('_', ' ').toLowerCase(), y: r[1] }; }) }]
+    });
+    Highcharts.chart('market_countries', {
+      chart: { type: 'bar' }, title: { text: null }, legend: { enabled: false },
+      xAxis: { categories: d.countries.map(function (r) { return r[0]; }) },
+      yAxis: { title: { text: 'Jobs' }, allowDecimals: false },
+      series: [{ name: 'Jobs', data: d.countries.map(function (r) { return r[1]; }), color: '#14a800' }]
+    });
+  });
+</script>
+{% endif %}
+{% endblock %}

@@ -204,6 +204,9 @@ if USE_AWS_S3:
 UPWORK_PUBLIC_KEY = env("UPWORK_PUBLIC_KEY")
 UPWORK_SECRET_KEY = env("UPWORK_SECRET_KEY")
 UPWORK_CALLBACK_URL = env("UPWORK_CALLBACK_URL")
+# Price of one Connect in USD, used to turn Connects into money. Check it
+# against Upwork's current Connects pricing.
+UPWORK_CONNECT_PRICE_USD = env.float("UPWORK_CONNECT_PRICE_USD", default=0.15)
 
 # Analytics
 

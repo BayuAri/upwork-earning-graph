@@ -112,6 +112,9 @@ def callback(request):
             or not data["data"]
             or not data["data"].get("user")
         ):
+            # SessionMiddleware skips saving on 5xx; keep the token so
+            # /debug/scope-probe/ can still diagnose the missing scopes.
+            request.session.save()
             return HttpResponse(
                 "GraphQL user query failed:\n\n" + json.dumps(data, indent=2),
                 status=500,

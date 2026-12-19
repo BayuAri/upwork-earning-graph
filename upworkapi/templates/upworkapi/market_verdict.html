@@ -1,0 +1,343 @@
+{% extends "base.html" %}
+
+{% load humanize %}
+
+{% block header_container %}container-fluid market-wide{% endblock %}
+{% block page_container %}container-fluid market-wide{% endblock %}
+
+{% block description %}What the Upwork market data means for you: your position, what to bid, what to learn, which jobs are worth applying to and which look like scams.{% endblock %}
+
+{% block body %}
+<style>
+  .data-table { font-variant-numeric: tabular-nums; }
+  .data-table th { vertical-align: bottom; white-space: nowrap; border-top: 0; font-weight: 600; }
+  .data-table td { vertical-align: top; }
+  .data-table .num { text-align: right; white-space: nowrap; width: 1%; padding-left: 1.25rem; }
+  .data-table .txt { white-space: nowrap; width: 1%; padding-left: 1.25rem; }
+  .data-table .sub { display: block; font-size: 80%; color: #6c757d; font-weight: normal; }
+  .data-table .job-meta { font-size: 80%; color: #6c757d; }
+  .market-wide { max-width: 1680px; margin-left: auto; margin-right: auto; padding-left: 2rem; padding-right: 2rem; }
+  .verdict-card { border-left: 4px solid #adb5bd; }
+  .verdict-card.tone-success { border-left-color: #14a800; }
+  .verdict-card.tone-warning { border-left-color: #f0ad4e; }
+  .verdict-card.tone-danger { border-left-color: #d9534f; }
+  .verdict-card.tone-info { border-left-color: #17a2b8; }
+  .heat { height: 8px; border-radius: 4px; background: #e9ecef; overflow: hidden; min-width: 80px; }
+  .heat > span { display: block; height: 100%; }
+  /* Better = greener: Hot (dark green) > Warm (green) > Mild (amber) > Cold (red). */
+  .heat-Hot { background: #14a800; } .heat-Warm { background: #7cc576; }
+  .heat-Mild { background: #f0ad4e; } .heat-Cold { background: #e57373; }
+  .badge-Hot { background: #14a800; color: #fff; } .badge-Warm { background: #7cc576; color: #fff; }
+  .badge-Mild { background: #f0ad4e; color: #fff; } .badge-Cold { background: #e57373; color: #fff; }
+  .flag-high { color: #d9534f; } .flag-medium { color: #b8860b; }
+</style>
+<div class="row">
+  <div class="col-lg-12">
+    <h3>Insight: {{ label }}</h3>
+    <div class="mb-2">
+      {% for key, p in presets.items %}
+        <a class="btn btn-sm {% if key == preset %}btn-success{% else %}btn-outline-success{% endif %} mb-1"
+           href="?preset={{ key }}">{{ p.label }}</a>
+      {% endfor %}
+      <a class="btn btn-sm btn-link mb-1" href="{% url 'market_insight' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}">Full market data →</a>
+    </div>
+
+    {% if verdict %}
+    <h4 class="mt-3">{{ verdict.headline }}</h4>
+    <p class="text-muted small">
+      From {{ insight.sample_size|intcomma }} relevant jobs posted in the last {{ insight.days }} days.
+      {% if verdict.position %}Your numbers come from your own time reports over the last {{ verdict.position.days }} days
+      ({{ verdict.position.hours|intcomma }} hours, ${{ verdict.position.earnings|floatformat:0|intcomma }}).{% else %}
+      No hourly work was found in your last 180 days, so the verdict uses market data only.{% endif %}
+    </p>
+
+    {% if insight.rate_points or insight.fixed_points %}
+    <div class="card mb-3"><div class="card-body">
+      <div class="d-flex flex-wrap align-items-baseline justify-content-between">
+        <h5 class="mb-1">Job Posts that fit your rate</h5>
+        {% if verdict.position %}<span class="small text-muted">Your effective rate: <strong>${{ verdict.position.rate }}/hr</strong></span>{% endif %}
+      </div>
+      <p class="mb-2" style="font-size:1.15rem">
+        At <strong>$<span id="fit-rate"></span>/hr</strong>,
+        <strong><span id="fit-jobs"></span> of <span id="fit-total"></span> hourly job posts (<span id="fit-share"></span>%)</strong> offer that or more:
+        about <strong><span id="fit-week"></span> a week</strong>,
+        <span id="fit-proven"></span> from clients who hire on half their posts or more.
+      </p>
+      <input type="range" class="custom-range" id="fit-slider" min="5" max="120" step="1">
+      <div class="d-flex justify-content-between small text-muted mb-3"><span>$5/hr</span><span>Drag to try another rate</span><span>$120/hr</span></div>
+      <h6 class="mt-2">Hourly job posts</h6>
+      <table class="table table-sm mb-3" id="fit-table">
+        <thead><tr><th>If you charge</th><th class="text-right">Job posts that offer it</th><th class="text-right">Per week</th><th class="text-right">From proven clients</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <h6>Fixed-price job posts</h6>
+      <p class="mb-2">
+        <strong><span id="fix-jobs"></span> of <span id="fix-total"></span> fixed-price job posts (<span id="fix-share"></span>%)</strong>
+        offer at least <strong>$<span id="fix-floor"></span></strong>, a day (8 hours) of work at $<span class="fit-rate-copy"></span>/hr.
+      </p>
+      <table class="table table-sm mb-3" id="fix-table">
+        <thead><tr><th>Budget covers, at your rate</th><th class="text-right">Minimum budget</th><th class="text-right">Job posts that offer it</th><th class="text-right">Per week</th><th class="text-right">From proven clients</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      {% if insight.fixed_jobs %}
+      <h6>Fixed-price job posts, biggest budget first</h6>
+      <table class="table table-sm data-table mb-0" id="fixed-list">
+        <thead><tr>
+          <th>Job post</th>
+          <th class="num">Budget</th>
+          <th class="txt">Duration<span class="sub">client's estimate</span></th>
+          <th class="num">Work time<span class="sub">at $<span class="fit-rate-copy"></span>/hr</span></th>
+          <th class="num">Applicants</th>
+          <th class="num">Hire chance</th>
+          <th class="num">Connects</th>
+        </tr></thead>
+        <tbody>
+        {% for j in insight.fixed_jobs %}
+          <tr data-budget="{{ j.fixed_amount }}">
+            <td>{% if j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}
+              <div class="job-meta">{{ j.experience|title }} · posted {{ j.published|date:"M j" }} · {{ j.client_country }}</div></td>
+            <td class="num"><strong>${{ j.fixed_amount|floatformat:0|intcomma }}</strong></td>
+            <td class="txt">{{ j.duration_label|default:"Not stated" }}</td>
+            <td class="num"><span class="fixed-hours"></span><span class="sub fixed-days"></span></td>
+            <td class="num">{{ j.applicants }}</td>
+            <td class="num">{% if j.hire_chance is not None %}{% widthratio j.hire_chance 1 100 %}%{% else %}–{% endif %}</td>
+            <td class="num">~{{ j.connects.est }}<span class="sub">${{ j.connects.usd|floatformat:2 }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="small text-muted mt-1 mb-0">
+        Each row is one post. Duration is the client's own estimate; estimated work time is the budget divided by the rate,
+        i.e. how many hours of work the budget pays for at that rate (in 8-hour days when it is more than a day). Upwork's API does not expose deadlines
+        or milestones for job posts (milestones are set once a contract starts). Posts with scam warning signs are left out.
+      </p>
+      {% endif %}
+      <p class="small text-muted mt-2 mb-0">
+        Out of <strong>{{ insight.rate_points|length }} hourly</strong> and <strong>{{ insight.fixed_points|length }} fixed-price {{ label }} job posts</strong>
+        from the last {{ insight.days }} days that state a budget ({{ insight.sample_size }} job posts in total, including hourly posts with no budget).
+        An hourly post counts if the top of its budget reaches the rate; a fixed-price post counts if its budget covers the hours shown at that rate.
+        A post offering your rate is a possibility, not a guaranteed job.
+      </p>
+    </div></div>
+    {% endif %}
+
+    <div class="row">
+    {% for c in verdict.cards %}
+      <div class="col-lg-6 mb-2 d-flex">
+        <div class="card verdict-card tone-{{ c.tone }} flex-fill"><div class="card-body py-2">
+          <strong>{{ c.title }}</strong>
+          <div class="small">{{ c.body }}</div>
+        </div></div>
+      </div>
+    {% endfor %}
+    </div>
+
+    <div class="card mt-4"><div class="card-body">
+      <h5>Heat meter: jobs worth applying to now</h5>
+      <p class="small text-muted mb-2">
+        Heat (0–100) weighs, equally, pay against the market, client quality, competition and activity.
+        Competition counts applicants and interviews, and drops when the client sent 20+ invites. Activity mixes how new the post is
+        with when the client was last active. Filled jobs score 0, and jobs with scam warnings are left out.
+        Connects are an estimate (±3) from 36 sampled jobs; USD uses ${{ insight.connect_price }} per Connect.
+        Hot {{ insight.heat_counts.Hot }} · Warm {{ insight.heat_counts.Warm }} · Mild {{ insight.heat_counts.Mild }} · Cold {{ insight.heat_counts.Cold }}
+      </p>
+      <table class="table table-sm data-table">
+        <thead><tr>
+          <th style="width:110px">Heat</th>
+          <th>Job post</th>
+          <th class="num">Budget</th>
+          <th class="num">Bids<span class="sub">min–max · avg</span></th>
+          <th class="num">Applicants</th>
+          <th class="num">Hire chance</th>
+          <th class="num">Connects</th>
+        </tr></thead>
+        <tbody>
+        {% for j in insight.hot_jobs %}
+          <tr>
+            <td>
+              <span class="badge badge-{{ j.heat_label }}">{{ j.heat }} {{ j.heat_label }}</span>
+              <div class="heat mt-1"><span class="heat-{{ j.heat_label }}" style="width: {{ j.heat }}%"></span></div>
+            </td>
+            <td>{% if j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}
+              <div class="job-meta">{{ j.experience|title }}{% if j.duration_label %} · {{ j.duration_label }}{% endif %}{% if j.published %} · posted {{ j.published|date:"M j" }}{% endif %} · {{ j.client_country }}{% if j.client_verified %} · <i class="fa fa-check-circle text-success"></i> verified{% endif %} · ${{ j.client_spent|floatformat:0|intcomma }} spent</div>
+              <div class="job-meta">
+                {% if j.client_last_active %}Client active {{ j.client_last_active|timesince }} ago · {% endif %}{{ j.interviews }} interviewing · {{ j.invites_sent }} invites{% if j.invites_unanswered %} ({{ j.invites_unanswered }} unanswered){% endif %}{% if j.offers %} · {{ j.offers }} offers{% endif %}{% if j.hired %} · {{ j.hired }}/{{ j.to_hire }} hired{% endif %}
+              </div></td>
+            <td class="num">{% if j.type == "FIXED" %}<strong>${{ j.fixed_amount|floatformat:0|intcomma }}</strong><span class="sub">fixed</span>{% elif j.hourly_max %}<strong>${{ j.hourly_min|default:j.hourly_max|floatformat:0 }}–{{ j.hourly_max|floatformat:0 }}</strong><span class="sub">per hour</span>{% else %}–<span class="sub">no budget</span>{% endif %}</td>
+            <td class="num">{% if j.bid_avg %}${{ j.bid_min|floatformat:0 }}–{{ j.bid_max|floatformat:0 }}<span class="sub">avg ${{ j.bid_avg|floatformat:0 }}{% if j.bid_interviewed %} · interviewed ${{ j.bid_interviewed|floatformat:0 }}{% endif %}</span>{% else %}–{% endif %}</td>
+            <td class="num">{{ j.applicants }}</td>
+            <td class="num">{% if j.hire_chance is not None %}{% widthratio j.hire_chance 1 100 %}%{% else %}–{% endif %}</td>
+            <td class="num">~{{ j.connects.est }}<span class="sub">${{ j.connects.usd|floatformat:2 }} · {{ j.connects.low }}–{{ j.connects.high }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+
+    {% if insight.hire.buckets %}
+    <div class="card mt-4"><div class="card-body">
+      <h5>Which posts turn into a hire</h5>
+      <p class="small text-muted mb-2">
+        Posts from the last {{ insight.hire.days }} days that are at least {{ insight.hire.min_age_days }} days old
+        ({{ insight.hire.settled_jobs|intcomma }} posts, {{ insight.hire.hired_pct }}% hired someone).
+        Older posts are left out: once a post closes without a hire it drops out of Upwork's search, which would overstate the hire rate.
+        The hire chance on each job above is the rate for its kind of client.
+      </p>
+      <table class="table table-sm">
+        <thead><tr><th>Client</th><th class="text-right">Posts</th><th style="width:45%">Hired</th></tr></thead>
+        <tbody>
+        {% for b in insight.hire.buckets %}
+          <tr>
+            <td>{{ b.label }}</td>
+            <td class="text-right">{{ b.jobs }}</td>
+            <td><div class="d-flex align-items-center">
+              <div class="heat flex-grow-1 mr-2"><span class="{% if b.hire_pct >= 40 %}heat-Hot{% elif b.hire_pct >= 20 %}heat-Warm{% else %}heat-Cold{% endif %}" style="width: {{ b.hire_pct }}%"></span></div>
+              <strong>{{ b.hire_pct }}%</strong></div></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if insight.hire.hired_profile and insight.hire.unhired_profile %}
+      <table class="table table-sm mb-0">
+        <thead><tr><th></th><th class="text-right">Hired</th><th class="text-right">No hire yet</th></tr></thead>
+        <tbody>
+          <tr><td>Posts</td><td class="text-right">{{ insight.hire.hired_profile.jobs }}</td><td class="text-right">{{ insight.hire.unhired_profile.jobs }}</td></tr>
+          <tr><td>Median client lifetime spend</td><td class="text-right">${{ insight.hire.hired_profile.median_client_spend|floatformat:0|intcomma }}</td><td class="text-right">${{ insight.hire.unhired_profile.median_client_spend|floatformat:0|intcomma }}</td></tr>
+          <tr><td>New clients (never hired)</td><td class="text-right">{{ insight.hire.hired_profile.new_client_pct }}%</td><td class="text-right">{{ insight.hire.unhired_profile.new_client_pct }}%</td></tr>
+          <tr><td>Median hourly budget</td><td class="text-right">{% if insight.hire.hired_profile.median_hourly %}${{ insight.hire.hired_profile.median_hourly }}{% else %}–{% endif %}</td><td class="text-right">{% if insight.hire.unhired_profile.median_hourly %}${{ insight.hire.unhired_profile.median_hourly }}{% else %}–{% endif %}</td></tr>
+          <tr><td>Median fixed budget</td><td class="text-right">{% if insight.hire.hired_profile.median_fixed %}${{ insight.hire.hired_profile.median_fixed|floatformat:0 }}{% else %}–{% endif %}</td><td class="text-right">{% if insight.hire.unhired_profile.median_fixed %}${{ insight.hire.unhired_profile.median_fixed|floatformat:0 }}{% else %}–{% endif %}</td></tr>
+          <tr><td>Median applicants</td><td class="text-right">{{ insight.hire.hired_profile.median_applicants }}</td><td class="text-right">{{ insight.hire.unhired_profile.median_applicants }}</td></tr>
+        </tbody>
+      </table>
+      {% endif %}
+    </div></div>
+    {% endif %}
+
+    <div class="card mt-4 border-danger"><div class="card-body">
+      <h5 class="text-danger"><i class="fa fa-exclamation-triangle"></i> Scam alerts</h5>
+      <p class="small text-muted mb-2">
+        High risk {{ insight.risk_counts.high }} · Medium risk {{ insight.risk_counts.medium }}.
+        Signals: asks to move to Telegram/WhatsApp or email, asks you to pay first, unusual payment methods, asks for bank or ID details,
+        unverified payment, a client with no history offering far above market. A flag is a reason to check, not proof.
+      </p>
+      <table class="table table-sm">
+        <thead><tr><th>Risk</th><th>Job</th><th>Why</th></tr></thead>
+        <tbody>
+        {% for j in insight.scam_alerts %}
+          <tr>
+            <td><span class="badge {% if j.risk == 'high' %}badge-danger{% else %}badge-warning{% endif %}">{{ j.risk|title }}</span></td>
+            <td>{% if j.url %}<a href="{{ j.url }}" target="_blank" rel="noopener">{{ j.title }}</a>{% else %}{{ j.title }}{% endif %}
+              <div class="small text-muted">{{ j.client_country }} · ${{ j.client_spent|floatformat:0|intcomma }} spent · {{ j.client_hires }} hires</div></td>
+            <td class="small">{% for f in j.flags %}<div class="flag-{{ f.level }}">• {{ f.reason }}</div>{% endfor %}</td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="3" class="text-muted">No job in this market shows scam warning signs.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+
+    <div class="card mt-4 mb-4"><div class="card-body">
+      <h5>Which market pays best per rival?</h5>
+      <p class="small text-muted mb-2">Pay per rival = median hourly budget ÷ median applicants. Markets show up here after you open them once (data is cached for an hour).</p>
+      <table class="table table-sm">
+        <thead><tr><th>Market</th><th class="text-right">Jobs / day</th><th class="text-right">Median hourly</th><th class="text-right">Top quartile</th><th class="text-right">Applicants</th><th class="text-right">Pay per rival</th></tr></thead>
+        <tbody>
+        {% for r in comparison %}
+          <tr{% if r.best %} class="table-success"{% endif %}>
+            <td><a href="?preset={{ r.key }}">{{ r.label }}</a>{% if r.best %} <span class="badge badge-success">best</span>{% endif %}</td>
+            {% if r.loaded %}
+              <td class="text-right">{{ r.per_day }}</td>
+              <td class="text-right">{% if r.median_hourly %}${{ r.median_hourly }}{% else %}–{% endif %}</td>
+              <td class="text-right">{% if r.p75_hourly %}${{ r.p75_hourly }}{% else %}–{% endif %}</td>
+              <td class="text-right">{{ r.applicants|default:"–" }}</td>
+              <td class="text-right">{% if r.pay_per_rival %}${{ r.pay_per_rival }}{% else %}–{% endif %}</td>
+            {% else %}
+              <td colspan="5" class="text-muted small">Not loaded yet. <a href="?preset={{ r.key }}">Open it</a> to include it.</td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block js_extra %}
+{% if insight.rate_points or insight.fixed_points %}
+{{ insight.rate_points|json_script:"rate-points" }}
+{{ insight.fixed_points|json_script:"fixed-points" }}
+<script>
+  (function () {
+    var points = JSON.parse(document.getElementById('rate-points').textContent);
+    var fixedPoints = JSON.parse(document.getElementById('fixed-points').textContent);
+    var spans = [[4, 'Half a day (4 h)'], [8, 'A day (8 h)'], [20, 'Half a week (20 h)'], [40, 'A week (40 h)'], [80, 'Two weeks (80 h)']];
+    function fixedFit(floor) {
+      var jobs = 0, proven = 0;
+      fixedPoints.forEach(function (p) { if (p[0] >= floor) { jobs++; proven += p[1]; } });
+      return { jobs: jobs, proven: proven, week: Math.round(jobs / weeks),
+               share: fixedPoints.length ? Math.round(100 * jobs / fixedPoints.length) : 0 };
+    }
+    function showFixedList(rate) {
+      document.querySelectorAll('#fixed-list tbody tr').forEach(function (tr) {
+        var h = parseFloat(tr.dataset.budget) / rate;
+        var hours = Math.max(1, Math.round(h));
+        tr.querySelector('.fixed-hours').textContent = '~' + hours + ' h';
+        tr.querySelector('.fixed-days').textContent = h >= 8 ? (h / 8).toFixed(h / 8 < 10 ? 1 : 0) + ' days' : 'under a day';
+      });
+    }
+    function showFixed(rate) {
+      showFixedList(rate);
+      var day = fixedFit(rate * 8);
+      document.getElementById('fix-jobs').textContent = day.jobs;
+      document.getElementById('fix-total').textContent = fixedPoints.length;
+      document.getElementById('fix-share').textContent = day.share;
+      document.getElementById('fix-floor').textContent = Math.round(rate * 8).toLocaleString();
+      document.querySelectorAll('.fit-rate-copy').forEach(function (el) { el.textContent = money(rate); });
+      document.querySelector('#fix-table tbody').innerHTML = spans.map(function (sp) {
+        var floor = rate * sp[0], f = fixedFit(floor);
+        var tag = sp[0] === 8 ? ' class="table-active"' : '';
+        return '<tr' + tag + '><td>' + sp[1] + '</td><td class="text-right">$' + Math.round(floor).toLocaleString() +
+               '</td><td class="text-right">' + f.jobs + ' of ' + fixedPoints.length + ' (' + f.share + '%)</td><td class="text-right">~' +
+               f.week + '</td><td class="text-right">' + f.proven + '</td></tr>';
+      }).join('');
+    }
+    var weeks = {{ insight.days }} / 7;
+    var start = {% if verdict.position %}{{ verdict.position.rate }}{% else %}{{ insight.hourly_budget.median|default:20 }}{% endif %};
+    var mine = {% if verdict.position %}{{ verdict.position.rate }}{% else %}null{% endif %};
+    function money(v) { return Number.isInteger(v) ? String(v) : v.toFixed(2); }
+    function fit(rate) {
+      var jobs = 0, proven = 0;
+      points.forEach(function (p) { if (p[0] >= rate) { jobs++; proven += p[1]; } });
+      return { jobs: jobs, proven: proven, share: points.length ? Math.round(100 * jobs / points.length) : 0,
+               week: Math.round(jobs / weeks) };
+    }
+    function show(rate) {
+      var f = fit(rate);
+      document.getElementById('fit-rate').textContent = money(rate);
+      document.getElementById('fit-jobs').textContent = f.jobs;
+      document.getElementById('fit-total').textContent = points.length;
+      document.getElementById('fit-share').textContent = f.share;
+      document.getElementById('fit-week').textContent = f.week;
+      document.getElementById('fit-proven').textContent = f.proven;
+      var steps = [0.6, 0.8, 1, 1.2, 1.4].map(function (k) { return k === 1 ? rate : Math.max(1, Math.round(rate * k)); });
+      var rows = steps.map(function (r) {
+        var g = fit(r);
+        var tag = r === rate ? ' class="table-active"' : '';
+        var you = (mine !== null && r === mine) ? ' <span class="badge badge-success">you</span>' : '';
+        return '<tr' + tag + '><td>$' + money(r) + '/hr' + you + '</td><td class="text-right">' + g.jobs + ' of ' + points.length + ' (' + g.share +
+               '%)</td><td class="text-right">~' + g.week + '</td><td class="text-right">' + g.proven + '</td></tr>';
+      });
+      document.querySelector('#fit-table tbody').innerHTML = rows.join('');
+      showFixed(rate);
+    }
+    var slider = document.getElementById('fit-slider');
+    slider.value = Math.round(start);
+    slider.addEventListener('input', function () { show(parseInt(slider.value, 10)); });
+    show(start);
+  })();
+</script>
+{% endif %}
+{% endblock %}

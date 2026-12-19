@@ -17,7 +17,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import path
 from .views import home, about, contact
-from upworkapi.views import auth, reports, debug
+from upworkapi.views import auth, reports, debug, market, proposals
 
 
 urlpatterns = [
@@ -64,12 +64,16 @@ urlpatterns = [
         name="all_time_earning_month",
     ),
     path("timereport/", reports.timereport_graph, name="timereport_graph"),
+    path("market/", market.market_insight, name="market_insight"),
+    path("market/verdict/", market.market_verdict, name="market_verdict"),
+    path("proposals/", proposals.my_proposals, name="my_proposals"),
     path(
         "earning/<int:year>/<int:month>/client/<str:client_name>/",
         reports.earning_month_client_detail,
         name="earning_month_client_detail",
     ),
     path("debug/session/", debug.session_dump),
+    path("debug/scope-probe/", debug.scope_probe, name="scope_probe"),
     path("earning/fixed/", reports.fixed_price_graph, name="fixed_price_graph"),
     path(
         "earning/fixed/<int:year>/<int:month>",
