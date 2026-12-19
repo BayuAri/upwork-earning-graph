@@ -8,14 +8,15 @@ from datetime import datetime as _dt, timezone as _tz
 from django.test import Client, TestCase
 
 from upworkapi.services.market import (
+    bid_fit,
     compute_insights,
     heat_score,
     normalize_job,
     scam_flags,
     scam_risk,
 )
-from upworkapi.services.verdict import (
-    build_verdict,
+from upworkapi.services.insight import (
+    build_insight,
     fetch_my_rate,
     summarize_time,
 )
@@ -84,7 +85,7 @@ class HeatTests(TestCase):
         self.assertNotIn("description", out["hot_jobs"][0])
 
 
-class VerdictTests(TestCase):
+class InsightTests(TestCase):
     def _insight(self):
         jobs = [
             normalize_job(node(id=str(i), hourlyBudgetMax={"rawValue": str(r)}))
@@ -122,7 +123,7 @@ class VerdictTests(TestCase):
             "earnings": 9000,
             "days": 180,
         }
-        v = build_verdict(self._insight(), "QA", my)
+        v = build_insight(self._insight(), "QA", my)
         # 6 hourly jobs at 10, 20, 20, 30, 40, 50 -> 5 pay $15 or more
         self.assertEqual(
             v["headline"],
@@ -135,12 +136,12 @@ class VerdictTests(TestCase):
         self.assertIn("bid", kinds)
         self.assertIn("scam", kinds)
 
-    def test_market_only_verdict(self):
-        v = build_verdict(self._insight(), "QA", None)
+    def test_market_only_insight(self):
+        v = build_insight(self._insight(), "QA", None)
         self.assertIsNone(v["position"])
         self.assertIn("QA pays", v["headline"])
 
-    @patch("upworkapi.services.verdict.requests.post")
+    @patch("upworkapi.services.insight.requests.post")
     def test_fetch_my_rate(self, mock_post):
         r = MagicMock()
         r.json.return_value = {
@@ -161,7 +162,7 @@ class VerdictTests(TestCase):
         self.assertEqual(variables["end"], "20261218")
 
 
-class VerdictViewTests(TestCase):
+class InsightViewTests(TestCase):
     def setUp(self):
         cache.clear()
         self.client = Client()
@@ -191,7 +192,7 @@ class VerdictViewTests(TestCase):
             "earnings": 8640,
             "days": 180,
         }
-        response = self.client.get("/market/verdict/?preset=qa")
+        response = self.client.get("/market/insight/?preset=qa")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Insight: QA Engineer")
         self.assertContains(response, "Heat meter")
@@ -201,7 +202,13 @@ class VerdictViewTests(TestCase):
 
     def test_requires_login(self):
         self.client.logout()
-        self.assertEqual(self.client.get("/market/verdict/").status_code, 302)
+        self.assertEqual(self.client.get("/market/insight/").status_code, 302)
+
+    def test_old_verdict_url_redirects(self):
+        response = self.client.get("/market/verdict/?preset=qa")
+        self.assertRedirects(
+            response, "/market/insight/?preset=qa", fetch_redirect_response=False
+        )
 
 
 class ScamPrecisionTests(TestCase):
@@ -349,7 +356,7 @@ class ActivityTests(TestCase):
             out["hot_jobs"][0]["connects"]["usd"],
             round(out["hot_jobs"][0]["connects"]["est"] * 0.15, 2),
         )
-        v = build_verdict(out, "QA", None, connects_balance=802)
+        v = build_insight(out, "QA", None, connects_balance=802)
         kinds = {c["kind"]: c for c in v["cards"]}
         self.assertIn("bids", kinds)
         self.assertIn("20% above", kinds["bids"]["body"])
@@ -418,7 +425,7 @@ class HireOutcomeTests(TestCase):
         )
         self.assertEqual(out["hire"]["days"], 30)
         self.assertEqual(out["hot_jobs"][0]["hire_chance"], 0.5)
-        v = build_verdict(out, "QA")
+        v = build_insight(out, "QA")
         self.assertIn(
             "Over the last 30 days",
             next(c for c in v["cards"] if c["kind"] == "hire")["body"],
@@ -470,7 +477,7 @@ class FixedFitTests(TestCase):
             "earnings": 24000,
             "days": 180,
         }
-        v = build_verdict(out, "QA", my)
+        v = build_insight(out, "QA", my)
         self.assertIn(
             "Fixed price: 1 of 2 fixed-price posts offer at least $320",
             v["cards"][0]["body"],
@@ -514,3 +521,100 @@ class FixedJobListTests(TestCase):
             [("3", 2000.0, 9), ("2", 300.0, 3), ("1", 100.0, 3)],
         )
         self.assertNotIn("fixed_summary", out)
+
+
+class BidFitTests(TestCase):
+    """Bid stats in active_node: min $10, avg $30, max $60, interviewed $36."""
+
+    def test_position_against_interviewed(self):
+        job = normalize_job(active_node())
+        fit = bid_fit(job, 42.12)
+        pos = fit["position"]
+        self.assertEqual(pos["ratio"], 1.4)  # 42.12 / 30
+        self.assertEqual(pos["vs_interviewed"], 1.17)  # 42.12 / 36
+        self.assertEqual(pos["tone"], "warn")
+        self.assertEqual(pos["where"], "64% of range")
+        self.assertEqual(bid_fit(job, 38)["position"]["tone"], "good")
+        self.assertEqual(bid_fit(job, 60)["position"]["tone"], "bad")
+        self.assertEqual(bid_fit(job, 8)["position"]["where"], "below range")
+        self.assertEqual(bid_fit(job, 70)["position"]["where"], "above range")
+
+    def test_client_prefers(self):
+        def prefers(interviewed):
+            job = normalize_job(active_node())
+            job["bid_interviewed"] = interviewed
+            return (bid_fit(job, None)["prefers"] or {}).get("key")
+
+        self.assertEqual(prefers(36), "high")  # 1.2x the average
+        self.assertEqual(prefers(30), "avg")
+        self.assertEqual(prefers(24), "low")  # 0.8x
+        self.assertIsNone(prefers(None))
+
+    def test_missing_data(self):
+        job = normalize_job(active_node())
+        self.assertIsNone(bid_fit(job, None)["position"])  # rate unknown
+        job["bid_interviewed"] = None
+        pos = bid_fit(job, 33)["position"]
+        self.assertIsNone(pos["vs_interviewed"])
+        self.assertEqual(pos["tone"], "good")  # 1.1x the average
+        plain = normalize_job(node())  # no bid stats at all
+        self.assertEqual(bid_fit(plain, 42.12), {"position": None, "prefers": None})
+        fixed = normalize_job(active_node(amount={"rawValue": "500"}))
+        self.assertIsNone(bid_fit(fixed, 42.12)["position"])
+        self.assertEqual(bid_fit(fixed, 42.12)["prefers"]["key"], "high")
+
+
+class HeatBidColumnsViewTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = Client()
+        user = User.objects.create_user(username="b1", password="x")
+        self.client.force_login(user)
+        session = self.client.session
+        session["token"] = {"access_token": "tok"}
+        session.save()
+
+    @patch("upworkapi.views.market.fetch_connects_balance", return_value=0)
+    @patch("upworkapi.views.market.fetch_my_rate")
+    @patch("upworkapi.views.market.fetch_jobs")
+    def test_columns(self, mock_fetch, mock_rate, mock_balance):
+        mock_fetch.return_value = {
+            "total_count": 1,
+            "jobs": [
+                normalize_job(
+                    active_node(publishedDateTime=_dt.now(_tz.utc).isoformat())
+                )
+            ],
+        }
+        mock_rate.return_value = {
+            "rate": 42.12,
+            "hours_per_month": 80,
+            "hours": 480,
+            "earnings": 20218,
+            "days": 180,
+        }
+        response = self.client.get("/market/insight/?preset=qa")
+        self.assertContains(response, "Your bid position")
+        self.assertContains(response, '<span class="fit-warn">1.4× avg</span>')
+        self.assertContains(
+            response, '1.2× interviewed</span><span class="sub">64% of range'
+        )
+        self.assertContains(response, "<strong>High bids</strong>")
+        self.assertContains(response, "$36 vs $30")
+
+    @patch("upworkapi.views.market.fetch_connects_balance", return_value=0)
+    @patch("upworkapi.views.market.fetch_my_rate", return_value={})
+    @patch("upworkapi.views.market.fetch_jobs")
+    def test_without_rate(self, mock_fetch, mock_rate, mock_balance):
+        mock_fetch.return_value = {
+            "total_count": 1,
+            "jobs": [
+                normalize_job(
+                    active_node(publishedDateTime=_dt.now(_tz.utc).isoformat())
+                )
+            ],
+        }
+        response = self.client.get("/market/insight/?preset=qa")
+        self.assertContains(response, "your rate unknown")
+        self.assertNotContains(response, "× avg</span>")
+        self.assertContains(response, "<strong>High bids</strong>")

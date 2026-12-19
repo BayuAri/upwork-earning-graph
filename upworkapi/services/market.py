@@ -785,6 +785,52 @@ def rate_fit(insight: Dict[str, Any], rate: float) -> Dict[str, Any]:
 
 
 # A fixed-price post "fits" when its budget covers this many hours at your rate.
+# Client bid preference: interviewed average vs everyone's average.
+PREFERS_LOW_BELOW = 0.9
+PREFERS_HIGH_ABOVE = 1.1
+
+
+def bid_fit(job: Dict[str, Any], rate: Optional[float]) -> Dict[str, Any]:
+    """Where the freelancer's rate sits among this job's bids, and which bids
+    the client interviews. Uses the job's public bid stats only."""
+    avg, lo, hi = job.get("bid_avg"), job.get("bid_min"), job.get("bid_max")
+    interviewed = job.get("bid_interviewed")
+
+    prefers = None
+    if avg and interviewed:
+        k = interviewed / avg
+        if k < PREFERS_LOW_BELOW:
+            label, key = "Low bids", "low"
+        elif k > PREFERS_HIGH_ABOVE:
+            label, key = "High bids", "high"
+        else:
+            label, key = "Around average", "avg"
+        prefers = {"key": key, "label": label, "ratio": round(k, 2)}
+
+    position = None
+    if rate and avg and job.get("type") == "HOURLY":
+        # Compare with what gets interviewed when known, else the average.
+        ref = interviewed or avg
+        vs_ref = rate / ref
+        tone = "good" if vs_ref <= 1.1 else "warn" if vs_ref <= 1.5 else "bad"
+        where = None
+        if lo is not None and hi is not None and hi > lo:
+            if rate < lo:
+                where = "below range"
+            elif rate > hi:
+                where = "above range"
+            else:
+                where = f"{int(round(100 * (rate - lo) / (hi - lo)))}% of range"
+        position = {
+            "rate": rate,
+            "ratio": round(rate / avg, 2),
+            "vs_interviewed": round(rate / interviewed, 2) if interviewed else None,
+            "where": where,
+            "tone": tone,
+        }
+    return {"position": position, "prefers": prefers}
+
+
 FIXED_FIT_HOURS = 8
 
 

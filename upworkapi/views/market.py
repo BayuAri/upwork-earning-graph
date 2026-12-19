@@ -10,13 +10,14 @@ from django.shortcuts import redirect, render
 from upworkapi.services.market import (
     PRESETS,
     MarketApiError,
+    bid_fit,
     compute_insights,
     fetch_jobs,
     filter_relevant,
     recent_only,
 )
-from upworkapi.services.verdict import (
-    build_verdict,
+from upworkapi.services.insight import (
+    build_insight,
     fetch_connects_balance,
     fetch_my_rate,
     market_scorecard,
@@ -93,7 +94,7 @@ def _load(request, access_token, search):
 
 
 @login_required(login_url="/")
-def market_insight(request):
+def market_data(request):
     access_token = _access_token(request)
     if not access_token:
         messages.warning(request, "Please authenticate with Upwork first.")
@@ -127,7 +128,7 @@ def market_insight(request):
 
 
 @login_required(login_url="/")
-def market_verdict(request):
+def market_insight(request):
     access_token = _access_token(request)
     if not access_token:
         messages.warning(request, "Please authenticate with Upwork first.")
@@ -148,7 +149,7 @@ def market_verdict(request):
         result = _load(request, access_token, search)
     except MarketApiError as exc:
         messages.error(request, f"Upwork job search failed: {exc}")
-        return render(request, "upworkapi/market_verdict.html", context)
+        return render(request, "upworkapi/market_insight.html", context)
 
     rate_key = f"market_my_rate:{request.user.pk}:{tenant_id}"
     my_rate = cache.get(rate_key)
@@ -165,7 +166,10 @@ def market_verdict(request):
     insight = _insight(result, relevance, require, match_desc)
     context["insight"] = insight
     context["connects_balance"] = balance
-    context["verdict"] = build_verdict(insight, label, my_rate or None, balance or None)
+    context["summary"] = build_insight(insight, label, my_rate or None, balance or None)
+    rate = (my_rate or {}).get("rate")
+    for j in insight["hot_jobs"]:
+        j["bid_fit"] = bid_fit(j, rate)
 
     # Compare with the other presets, but only those already in the cache:
     # loading every market here would cost dozens of API calls.
@@ -195,4 +199,4 @@ def market_verdict(request):
         best = max(scored, key=lambda r: r["pay_per_rival"])
         best["best"] = True
     context["comparison"] = comparison
-    return render(request, "upworkapi/market_verdict.html", context)
+    return render(request, "upworkapi/market_insight.html", context)

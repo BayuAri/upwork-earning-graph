@@ -11,6 +11,7 @@ from upworkapi.services.proposals import (
     fetch_proposals,
     normalize_proposal,
     outcome,
+    resolve_range,
     summarize,
 )
 
@@ -201,10 +202,11 @@ class SummaryTests(TestCase):
             pnode(id="e", status="Withdrawn", bid="40", created=d(2025, 8)),
             pnode(id="f", status="Hired", bid="10", created=d(2014, 5)),
         ]
-        self.s = summarize([normalize_proposal(n) for n in nodes], today=TODAY, now=NOW)
+        self.proposals = [normalize_proposal(n) for n in nodes]
+        self.s = summarize(self.proposals, today=TODAY, now=NOW)
 
     def test_counts(self):
-        r = self.s["recent"]
+        r = self.s["range"]
         self.assertEqual(r["total"], 5)
         self.assertEqual(r["sent"], 4)  # withdrawn not counted as sent
         self.assertEqual((r["won"], r["lost"], r["no_hire"]), (1, 2, 1))
@@ -231,6 +233,83 @@ class SummaryTests(TestCase):
         self.assertEqual(rows[0]["client_days"], 10)
         self.assertEqual(self.s["reasons"], [("Job Posting Expired", 1)])
         self.assertTrue(any("sent 4 proposals" in a for a in self.s["advice"]))
+
+    def _summary(self, range_key):
+        return summarize(self.proposals, today=TODAY, now=NOW, range_key=range_key)
+
+    def test_default_range_is_two_years(self):
+        self.assertEqual(self.s["rng"]["key"], "24m")
+        self.assertEqual(self.s["rng"]["start"], date(2024, 12, 19))
+        self.assertEqual(self._summary("bogus")["rng"]["key"], "24m")
+
+    def test_all_time(self):
+        s = self._summary("all")
+        self.assertEqual(s["range"]["total"], 6)
+        self.assertEqual(s["range"]["won"], 2)
+        self.assertEqual([r["id"] for r in s["rows"]][-1], "f")
+        self.assertEqual(s["rng"]["start"], date(2014, 5, 15))
+        # Over 36 months: the trend is per year, every year filled in.
+        self.assertEqual(s["trend"]["unit"], "year")
+        self.assertEqual(len(s["trend"]["points"]), 13)
+        self.assertEqual(s["trend"]["points"][0], ["2014", 1, 1])
+        self.assertTrue(any("Over your whole history" in a for a in s["advice"]))
+
+    def test_single_year(self):
+        s = self._summary("2025")
+        self.assertEqual([r["id"] for r in s["rows"]], ["d", "e"])
+        self.assertEqual(s["range"]["sent"], 1)
+        self.assertEqual(s["reasons"], [("Job Posting Expired", 1)])
+        self.assertEqual(s["trend"]["unit"], "month")
+        self.assertEqual(len(s["trend"]["points"]), 12)
+        self.assertEqual(s["position"]["count"], 0)  # bid stats follow the range
+        self.assertEqual(s["choices"]["years"], ["2026", "2025", "2014"])
+        self.assertTrue(any(a.startswith("In 2025 you sent 1") for a in s["advice"]))
+
+    def test_last_12_months_trend_and_overview(self):
+        s = self._summary("12m")
+        self.assertEqual([r["id"] for r in s["rows"]], ["a", "b", "c"])
+        self.assertEqual(s["trend"]["unit"], "month")
+        self.assertEqual(s["trend"]["points"][0][0], "Dec 2025")
+        self.assertEqual(s["trend"]["points"][-1][0], "Dec 2026")
+        o = s["overview"]
+        self.assertEqual({x["key"]: x["count"] for x in o["outcomes"]}["lost"], 2)
+        self.assertIsNone(o["interviews_lost"])  # no interview data in fixtures
+        self.assertEqual(o["by_type"][0]["label"], "Hourly")
+        self.assertEqual(o["by_type"][0]["sent"], 3)
+
+    def test_viewed_split(self):
+        props = [
+            normalize_proposal(
+                pnode(id=str(i), status="Hired" if i < 2 else "Archived", viewed=i < 4)
+            )
+            for i in range(6)
+        ]
+        s = summarize(props, today=TODAY, now=NOW)
+        o = s["overview"]
+        self.assertEqual((o["viewed"], o["viewed_pct"]), (4, 67))
+        self.assertEqual((o["win_rate_viewed"], o["win_rate_unviewed"]), (50, 0))
+        self.assertTrue(any("Clients opened 4 of your 6" in a for a in s["advice"]))
+
+    def test_viewed_and_interviews_hidden_when_missing(self):
+        # Hired but never marked viewed, and no interview counts: old data.
+        props = [
+            normalize_proposal(
+                pnode(id=str(i), status="Hired" if i < 3 else "Archived", hires=1)
+            )
+            for i in range(8)
+        ]
+        s = summarize(props, today=TODAY, now=NOW)
+        o = s["overview"]
+        self.assertFalse(o["viewed_known"])
+        self.assertIsNone(o["viewed_pct"])
+        self.assertFalse(o["interviews_known"])
+        self.assertIsNone(o["interviews_lost"])
+        self.assertFalse(any("Clients opened" in a for a in s["advice"]))
+        self.assertFalse(any("interviewed a median" in a for a in s["advice"]))
+
+    def test_resolve_range_rejects_future_year(self):
+        self.assertEqual(resolve_range("2031", TODAY)["key"], "24m")
+        self.assertEqual(resolve_range("2026", TODAY)["end"], TODAY)
 
 
 class ProposalsViewTests(TestCase):
@@ -260,6 +339,45 @@ class ProposalsViewTests(TestCase):
         self.assertEqual(mock_fetch.call_count, 1)
         self.client.get("/proposals/?refresh=1")
         self.assertEqual(mock_fetch.call_count, 2)
+
+    @patch("upworkapi.views.proposals.fetch_proposals")
+    def test_range_dropdown(self, mock_fetch):
+        mock_fetch.return_value = [
+            normalize_proposal(pnode(id="old", created=datetime(2015, 3, 1, tzinfo=timezone.utc))),
+            normalize_proposal(pnode(id="new")),
+        ]
+        response = self.client.get("/proposals/")
+        self.assertContains(response, 'value="24m" selected')
+        self.assertNotContains(response, "Job old")
+        self.assertContains(response, '<option value="2015">2015</option>')
+        response = self.client.get("/proposals/?range=all")
+        self.assertContains(response, 'value="all" selected')
+        self.assertContains(response, "Job old")
+        self.assertContains(response, "Overview: All time")
+        self.assertContains(response, "range=all&amp;refresh=1")
+        response = self.client.get("/proposals/?range=2015")
+        self.assertContains(response, "My Proposals: 2015")
+        self.assertNotContains(response, "Job new")
+        self.assertEqual(mock_fetch.call_count, 1)  # ranges reuse the cache
+
+    @patch("upworkapi.views.proposals.fetch_proposals")
+    def test_outcome_filter(self, mock_fetch):
+        mock_fetch.return_value = [
+            normalize_proposal(pnode(id="w1", status="Hired", hires=1)),
+            normalize_proposal(pnode(id="w2", status="Hired", hires=1)),
+            normalize_proposal(pnode(id="l1", hires=1)),
+        ]
+        response = self.client.get("/proposals/")
+        self.assertContains(response, 'id="outcome-filter"')
+        self.assertContains(response, 'data-outcome="won" aria-pressed="false"')
+        self.assertContains(response, 'You were hired <span class="badge badge-light">2</span>')
+        self.assertContains(response, '<tr data-outcome="won">', count=2)
+        self.assertContains(response, '<tr data-outcome="lost">', count=1)
+        # Outcomes with no proposals get no button.
+        self.assertNotContains(response, 'data-outcome="withdrawn" aria-pressed')
+        # The chosen outcome survives a range change.
+        response = self.client.get("/proposals/?outcome=won")
+        self.assertContains(response, 'name="outcome" id="outcome-input" value="won">')
 
     @patch("upworkapi.views.proposals.fetch_proposals")
     def test_api_error(self, mock_fetch):

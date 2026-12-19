@@ -40,9 +40,11 @@ def my_proposals(request):
         # Raw rows are kept an hour at most (Upwork allows 24h).
         cache.set(key, proposals, MARKET_CACHE_SECONDS)
 
-    summary = summarize(proposals, today=date.today())
+    summary = summarize(proposals, today=date.today(), range_key=request.GET.get("range"))
     context["summary"] = summary
+    context["page_title"] = f"My Proposals: {summary['rng']['label']}"
     context["chart_data"] = {
+        "trend": summary["trend"],
         "years": [[y["year"], y["sent"], y["won"]] for y in summary["years"]],
         "bids": [[y["year"], y["median_hourly_bid"]] for y in summary["years"]],
     }

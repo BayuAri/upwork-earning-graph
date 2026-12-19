@@ -123,7 +123,7 @@ def _money(v: Optional[float]) -> str:
     return f"${v:,.0f}" if v >= 100 else f"${v:,.2f}".rstrip("0").rstrip(".")
 
 
-def build_verdict(
+def build_insight(
     insight: Dict[str, Any],
     label: str,
     my_rate: Optional[Dict[str, float]] = None,

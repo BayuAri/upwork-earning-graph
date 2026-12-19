@@ -35,7 +35,18 @@ MAX_PAGES = 60
 # Statuses to query. Accepted/Activated come along with every one of them.
 QUERY_STATUSES = ("Archived", "Declined", "Withdrawn", "Hired", "Pending", "Offered")
 ACTIVE_STATUSES = {"Accepted", "Activated", "Pending", "Offered"}
-RECENT_MONTHS = 24
+# Time ranges offered on the page: (key, label, months back; None = all time).
+# A four-digit key ("2023") selects one calendar year.
+RANGES = [
+    ("12m", "Last 12 months", 12),
+    ("24m", "Last 2 years", 24),
+    ("36m", "Last 3 years", 36),
+    ("60m", "Last 5 years", 60),
+    ("all", "All time", None),
+]
+DEFAULT_RANGE = "24m"
+# Ranges up to this many months get a monthly trend; longer ones are yearly.
+MONTHLY_TREND_MAX = 36
 
 # Bid position buckets: your bid divided by the job's average bid.
 RATIO_BUCKETS = [
@@ -316,35 +327,172 @@ def _row(p: Dict[str, Any], now: datetime) -> Dict[str, Any]:
     }
 
 
+def resolve_range(
+    key: Optional[str], today: date, first: Optional[date] = None
+) -> Dict[str, Any]:
+    """The chosen time range as dates. Unknown keys fall back to the default."""
+    if key and len(key) == 4 and key.isdigit():
+        year = int(key)
+        if 1990 <= year <= today.year:
+            return {
+                "key": key,
+                "label": key,
+                "start": date(year, 1, 1),
+                "end": min(date(year, 12, 31), today),
+                "all": False,
+            }
+    ranges = {k: (label, months) for k, label, months in RANGES}
+    if key not in ranges:
+        key = DEFAULT_RANGE
+    label, months = ranges[key]
+    start = _months_ago(today, months) if months else (first or today)
+    return {"key": key, "label": label, "start": start, "end": today, "all": not months}
+
+
+def range_choices(years: Iterable[int]) -> Dict[str, List]:
+    """Options for the range dropdown: rolling ranges, then single years."""
+    return {
+        "rolling": [(k, label) for k, label, _ in RANGES],
+        "years": [str(y) for y in sorted(set(years), reverse=True)],
+    }
+
+
+def _counts(group: List[Dict[str, Any]]) -> Dict[str, Any]:
+    c = Counter(r["outcome"] for r in group)
+    sent = len(group) - c["withdrawn"]
+    decided = c["won"] + c["lost"]
+    return {
+        "total": len(group),
+        "sent": sent,
+        "won": c["won"],
+        "lost": c["lost"],
+        "no_hire": c["no_hire"],
+        "open": c["open"],
+        "withdrawn": c["withdrawn"],
+        "win_rate": _pct(c["won"], sent),
+        # Of the jobs where somebody was hired, how often was it you?
+        "share_of_hires": _pct(c["won"], decided),
+        "viewed": sum(1 for r in group if r["viewed"]),
+    }
+
+
+def _trend(
+    group: List[Dict[str, Any]], start: date, end: date
+) -> Dict[str, Any]:
+    """Sent and hired per month (short ranges) or per year (long ones)."""
+    span = (end.year - start.year) * 12 + end.month - start.month + 1
+    monthly = span <= MONTHLY_TREND_MAX
+    buckets: Dict[Any, List[Dict[str, Any]]] = defaultdict(list)
+    for r in group:
+        if r["created"]:
+            k = (r["created"].year, r["created"].month) if monthly else r["created"].year
+            buckets[k].append(r)
+    keys: List[Any] = []
+    if monthly:
+        y, m = start.year, start.month
+        while (y, m) <= (end.year, end.month):
+            keys.append((y, m))
+            y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    else:
+        keys = list(range(start.year, end.year + 1))
+    points = []
+    for k in keys:
+        c = _counts(buckets.get(k, []))
+        label = date(k[0], k[1], 1).strftime("%b %Y") if monthly else str(k)
+        points.append([label, c["sent"], c["won"]])
+    return {"unit": "month" if monthly else "year", "points": points}
+
+
+def _overview(group: List[Dict[str, Any]], c: Dict[str, Any]) -> Dict[str, Any]:
+    """Where proposals in the range stopped: opened, interviewed, hired."""
+    sent_rows = [r for r in group if r["outcome"] != "withdrawn"]
+    viewed = [r for r in sent_rows if r["viewed"]]
+    unviewed = [r for r in sent_rows if not r["viewed"]]
+
+    def rate(rows):
+        return _pct(sum(1 for r in rows if r["outcome"] == "won"), len(rows))
+
+    by_type = []
+    for kind, label in (("hourly", "Hourly"), ("fixed", "Fixed price")):
+        rows = [r for r in sent_rows if r["type"] == kind]
+        if rows:
+            by_type.append(
+                {
+                    "label": label,
+                    "sent": len(rows),
+                    "won": sum(1 for r in rows if r["outcome"] == "won"),
+                    "win_rate": rate(rows),
+                    "median_bid": _med(r["bid"] for r in rows),
+                }
+            )
+
+    outcomes = [
+        {
+            "key": key,
+            "label": OUTCOME_LABELS[key],
+            "count": c[key],
+            "pct": _pct(c[key], c["total"]),
+        }
+        for key in ("won", "lost", "no_hire", "open", "withdrawn")
+    ]
+    dates = [r["created"] for r in group if r["created"]]
+    # Upwork drops "viewed by client" and interview counts on older proposals,
+    # which then read as "not viewed" and "0 interviews". Only trust them when
+    # the proposals that must have been seen (you were hired) are marked so,
+    # and when most jobs that hired someone report interviews.
+    won = [r for r in group if r["outcome"] == "won"]
+    viewed_known = len(won) >= 2 and sum(1 for r in won if r["viewed"]) >= 0.8 * len(won)
+    decided = [r for r in group if r["outcome"] in ("won", "lost")]
+    interviews_known = (
+        len(decided) >= 3
+        and sum(1 for r in decided if r["interviews"] > 0) >= 0.5 * len(decided)
+    )
+    return {
+        "first": min(dates, default=None),
+        "last": max(dates, default=None),
+        "outcomes": outcomes,
+        "viewed_known": viewed_known,
+        "viewed": len(viewed),
+        "viewed_pct": _pct(len(viewed), len(sent_rows)) if viewed_known else None,
+        "win_rate_viewed": rate(viewed) if viewed_known else None,
+        "win_rate_unviewed": rate(unviewed) if viewed_known else None,
+        "by_type": by_type,
+        # Competition: how many people the client interviewed.
+        "interviews_known": interviews_known,
+        "interviews_won": (
+            _med(r["interviews"] for r in won) if interviews_known else None
+        ),
+        "interviews_lost": (
+            _med(r["interviews"] for r in group if r["outcome"] == "lost")
+            if interviews_known
+            else None
+        ),
+        "median_hourly_bid": _med(
+            r["bid"] for r in sent_rows if r["type"] == "hourly"
+        ),
+    }
+
+
 def summarize(
     proposals: List[Dict[str, Any]],
     *,
     today: date,
     now: Optional[datetime] = None,
-    recent_months: int = RECENT_MONTHS,
+    range_key: Optional[str] = DEFAULT_RANGE,
 ) -> Dict[str, Any]:
     now = now or datetime.now(timezone.utc)
     rows = [_row(p, now) for p in proposals]
-    since = _months_ago(today, recent_months)
-    recent = [r for r in rows if r["created"] and r["created"] >= since]
-
-    def counts(group):
-        c = Counter(r["outcome"] for r in group)
-        sent = len(group) - c["withdrawn"]
-        decided = c["won"] + c["lost"]
-        return {
-            "total": len(group),
-            "sent": sent,
-            "won": c["won"],
-            "lost": c["lost"],
-            "no_hire": c["no_hire"],
-            "open": c["open"],
-            "withdrawn": c["withdrawn"],
-            "win_rate": _pct(c["won"], sent),
-            # Of the jobs where somebody was hired, how often was it you?
-            "share_of_hires": _pct(c["won"], decided),
-            "viewed": sum(1 for r in group if r["viewed"]),
-        }
+    first = min((r["created"] for r in rows if r["created"]), default=None)
+    rng = resolve_range(range_key, today, first)
+    if rng["all"]:
+        selected = rows
+    else:
+        selected = [
+            r
+            for r in rows
+            if r["created"] and rng["start"] <= r["created"] <= rng["end"]
+        ]
+    in_range = _counts(selected)
 
     # Yearly trend over the whole history.
     per_year: Dict[int, List[Dict[str, Any]]] = defaultdict(list)
@@ -354,19 +502,21 @@ def summarize(
     years = []
     for y in sorted(per_year):
         group = per_year[y]
-        c = counts(group)
         years.append(
             {
                 "year": y,
-                **c,
+                **_counts(group),
                 "median_hourly_bid": _med(
                     r["bid"] for r in group if r["type"] == "hourly"
                 ),
             }
         )
 
-    # Bid position: only proposals where the job's average bid is known.
-    with_stats = [r for r in rows if r["ratio"] is not None and r["type"] == "hourly"]
+    # Bid position: only proposals in the range where the job's average bid
+    # is known.
+    with_stats = [
+        r for r in selected if r["ratio"] is not None and r["type"] == "hourly"
+    ]
     buckets = []
     for label, lo, hi in RATIO_BUCKETS:
         group = [r for r in with_stats if lo < r["ratio"] <= hi]
@@ -401,31 +551,79 @@ def summarize(
         "median_interviewed_bid": _med(r["interviewed_bid"] for r in interviewed_known),
     }
 
-    reasons = Counter(r["reason"] for r in rows if r["reason"]).most_common(6)
-
-    recent_hourly = [r for r in recent if r["type"] == "hourly"]
+    reasons = Counter(r["reason"] for r in selected if r["reason"]).most_common(6)
+    overview = _overview(selected, in_range)
     return {
-        "all": counts(rows),
-        "recent": counts(recent),
-        "recent_months": recent_months,
-        "since": since,
-        "first": min((r["created"] for r in rows if r["created"]), default=None),
+        "all": _counts(rows),
+        "range": in_range,
+        "rng": rng,
+        "choices": range_choices(per_year),
+        "first": first,
         "years": years,
+        "trend": _trend(selected, rng["start"], rng["end"]),
+        "overview": overview,
         "buckets": buckets,
         "position": position,
         "reasons": reasons,
-        "rows": recent,
-        "recent_median_bid": _med(r["bid"] for r in recent_hourly),
-        "recent_crowded": _med(r["interviews"] for r in recent),
-        "advice": _advice(position, buckets, counts(recent), recent_months),
+        "rows": selected,
+        "advice": _advice(position, buckets, in_range, overview, rng),
     }
 
 
+def _period(rng: Dict[str, Any]) -> str:
+    if rng["all"]:
+        return "Over your whole history"
+    if len(rng["key"]) == 4:
+        return f"In {rng['key']}"
+    return f"In the {rng['label'].lower()}"
+
+
 def _advice(
-    position: Dict[str, Any], buckets, recent: Dict[str, Any], months: int
+    position: Dict[str, Any],
+    buckets,
+    counts: Dict[str, Any],
+    overview: Dict[str, Any],
+    rng: Dict[str, Any],
 ) -> List[str]:
     """Plain statements, each quoting the numbers it rests on."""
     out: List[str] = []
+    if counts["sent"]:
+        out.append(
+            f"{_period(rng)} you sent {counts['sent']} proposals and were hired "
+            f"on {counts['won']} ({counts['win_rate'] or 0}%). On {counts['lost']} "
+            f"someone else was hired; {counts['no_hire']} closed with no hire."
+        )
+    if counts["sent"] >= 5 and overview["viewed_pct"] is not None:
+        line = (
+            f"Clients opened {overview['viewed']} of your {counts['sent']} "
+            f"proposals ({overview['viewed_pct']}%)."
+        )
+        if overview["win_rate_viewed"] is not None and overview["viewed"] >= 3:
+            line += (
+                f" When they opened it you were hired {overview['win_rate_viewed']}% "
+                f"of the time"
+            )
+            if overview["win_rate_unviewed"] is not None:
+                line += f", against {overview['win_rate_unviewed']}% when they didn't"
+            line += "."
+        out.append(line)
+    if overview["interviews_lost"] is not None and counts["lost"] >= 3:
+        out.append(
+            f"On the {counts['lost']} jobs where someone else was hired, the client "
+            f"interviewed a median {overview['interviews_lost']:g} people"
+            + (
+                f"; on the jobs you won, {overview['interviews_won']:g}."
+                if overview["interviews_won"] is not None
+                else "."
+            )
+        )
+    types = {t["label"]: t for t in overview["by_type"]}
+    if all(t in types and types[t]["sent"] >= 5 for t in ("Hourly", "Fixed price")):
+        h, f = types["Hourly"], types["Fixed price"]
+        out.append(
+            f"Hourly: hired on {h['won']} of {h['sent']} ({h['win_rate'] or 0}%). "
+            f"Fixed price: {f['won']} of {f['sent']} ({f['win_rate'] or 0}%)."
+        )
     if position["count"] >= 5 and position["median_ratio"]:
         out.append(
             f"On the {position['count']} hourly jobs where Upwork shows the bid "
@@ -448,12 +646,5 @@ def _advice(
             f"Of the jobs that hired someone, you won {low_won} of {low_hired} "
             f"when your bid was up to 1.5× the average, and {high_won} of "
             f"{high_hired} when it was higher."
-        )
-    if recent["sent"]:
-        out.append(
-            f"In the last {months} months you sent {recent['sent']} proposals and "
-            f"were hired on {recent['won']} ({recent['win_rate'] or 0}%). On "
-            f"{recent['lost']} someone else was hired; {recent['no_hire']} closed "
-            f"with no hire."
         )
     return out

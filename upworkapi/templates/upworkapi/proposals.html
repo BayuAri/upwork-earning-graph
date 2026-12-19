@@ -28,17 +28,40 @@
   .badge-withdrawn { background: #6c757d; color: #fff; }
   .bar { height: 8px; border-radius: 4px; background: #e9ecef; overflow: hidden; min-width: 90px; }
   .bar > span { display: block; height: 100%; background: #14a800; }
+  .stack { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: #e9ecef; }
+  .stack > span { display: block; height: 100%; }
+  .seg-won { background: #14a800; } .seg-lost { background: #e57373; } .seg-no_hire { background: #adb5bd; }
+  .seg-open { background: #17a2b8; } .seg-withdrawn { background: #6c757d; }
+  .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: .3rem; }
+  .funnel .step { text-align: center; }
+  .funnel .step .value { font-size: 1.5rem; font-weight: 600; line-height: 1.1; }
+  .funnel .arrow { color: #adb5bd; align-self: center; font-size: 1.3rem; }
 </style>
 
 <div class="row">
   <div class="col-lg-12">
     <div class="d-flex flex-wrap align-items-baseline justify-content-between">
       <h3>My Proposals</h3>
-      <a class="btn btn-sm btn-link" href="?refresh=1">Reload from Upwork</a>
+      <div class="d-flex align-items-center">
+        {% if summary %}
+        <form method="get" class="form-inline mr-2">
+          <label class="small text-muted mr-2" for="range-select">Time range</label>
+          <input type="hidden" name="outcome" id="outcome-input" value="{{ request.GET.outcome }}"{% if not request.GET.outcome %} disabled{% endif %}>
+          <select id="range-select" name="range" class="custom-select custom-select-sm" onchange="this.form.submit()">
+            {% for key, label in summary.choices.rolling %}<option value="{{ key }}"{% if key == summary.rng.key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            {% if summary.choices.years %}<optgroup label="One year">
+              {% for y in summary.choices.years %}<option value="{{ y }}"{% if y == summary.rng.key %} selected{% endif %}>{{ y }}</option>{% endfor %}
+            </optgroup>{% endif %}
+          </select>
+          <noscript><button class="btn btn-sm btn-outline-secondary ml-1" type="submit">Show</button></noscript>
+        </form>
+        {% endif %}
+        <a class="btn btn-sm btn-link" href="?{% if summary %}range={{ summary.rng.key }}&amp;{% endif %}refresh=1">Reload from Upwork</a>
+      </div>
     </div>
 
     {% if summary %}
-    {% with a=summary.all r=summary.recent p=summary.position %}
+    {% with a=summary.all r=summary.range p=summary.position o=summary.overview rng=summary.rng %}
     <p class="text-muted small">
       {{ a.total|intcomma }} proposals since {{ summary.first|date:"M Y" }}, from Upwork's API
       (your proposals plus each job's public activity). The applicant breakdown and average applicant
@@ -48,21 +71,67 @@
     <div class="row mb-3">
       <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
         <div class="value">{{ r.sent }}</div>
-        <div class="label">Proposals sent, last {{ summary.recent_months }} months<span class="d-block">{{ a.sent|intcomma }} all time</span></div>
+        <div class="label">Proposals sent, {{ rng.label|lower }}{% if not rng.all %}<span class="d-block">{{ a.sent|intcomma }} all time</span>{% endif %}</div>
       </div></div></div>
       <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
         <div class="value">{{ r.won }} <small class="text-muted">({{ r.win_rate|default:0 }}%)</small></div>
-        <div class="label">Hired, last {{ summary.recent_months }} months<span class="d-block">{{ a.won }} of {{ a.sent|intcomma }} all time ({{ a.win_rate|default:0 }}%)</span></div>
+        <div class="label">Hired, {{ rng.label|lower }}{% if not rng.all %}<span class="d-block">{{ a.won }} of {{ a.sent|intcomma }} all time ({{ a.win_rate|default:0 }}%)</span>{% endif %}</div>
       </div></div></div>
       <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
         <div class="value">{{ r.lost }}</div>
-        <div class="label">Someone else was hired, last {{ summary.recent_months }} months<span class="d-block">{{ r.no_hire }} closed with no hire</span></div>
+        <div class="label">Someone else was hired, {{ rng.label|lower }}<span class="d-block">{{ r.no_hire }} closed with no hire</span></div>
       </div></div></div>
       <div class="col-6 col-md-3 mb-2"><div class="card kpi"><div class="card-body">
         <div class="value">{% if p.median_ratio %}{{ p.median_ratio|floatformat:1 }}×{% else %}–{% endif %}</div>
-        <div class="label">Your bid vs the job's average bid (median)<span class="d-block">{{ p.count }} hourly jobs with bid data</span></div>
+        <div class="label">Your bid vs the job's average bid (median), {{ rng.label|lower }}<span class="d-block">{{ p.count }} hourly jobs with bid data</span></div>
       </div></div></div>
     </div>
+
+    <div class="card mb-3"><div class="card-body">
+      <div class="d-flex flex-wrap align-items-baseline justify-content-between">
+        <h5>Overview: {{ rng.label }}</h5>
+        <span class="small text-muted">{% if o.first %}{{ r.total|intcomma }} proposals, {{ o.first|date:"M j, Y" }} – {{ o.last|date:"M j, Y" }}{% else %}No proposals in this range{% endif %}</span>
+      </div>
+      {% if r.total %}
+      <div class="row">
+        <div class="col-lg-5 mb-3">
+          <h6 class="text-muted">How proposals ended</h6>
+          <div class="stack mb-2">{% for x in o.outcomes %}{% if x.count %}<span class="seg-{{ x.key }}" style="width: {{ x.pct }}%" title="{{ x.label }}: {{ x.count }}"></span>{% endif %}{% endfor %}</div>
+          <table class="table table-sm data-table mb-3">
+            <tbody>{% for x in o.outcomes %}<tr><td><span class="legend-dot seg-{{ x.key }}"></span>{{ x.label }}</td><td class="num">{{ x.count|intcomma }}</td><td class="num">{{ x.pct|default:0 }}%</td></tr>{% endfor %}</tbody>
+          </table>
+          <h6 class="text-muted">Where they stopped</h6>
+          <div class="d-flex justify-content-around funnel mb-2">
+            <div class="step"><div class="value">{{ r.sent|intcomma }}</div><div class="small text-muted">Sent</div></div>
+            <div class="arrow">→</div>
+            <div class="step"><div class="value">{% if o.viewed_known %}{{ o.viewed|intcomma }}{% else %}–{% endif %}</div><div class="small text-muted">Opened by client{% if o.viewed_pct is not None %} ({{ o.viewed_pct }}%){% endif %}</div></div>
+            <div class="arrow">→</div>
+            <div class="step"><div class="value">{{ r.won|intcomma }}</div><div class="small text-muted">Hired ({{ r.win_rate|default:0 }}%)</div></div>
+          </div>
+          <p class="small text-muted mb-0">
+            {% if o.viewed_known %}Hired when the client opened your proposal: {% if o.win_rate_viewed is not None %}<strong>{{ o.win_rate_viewed }}%</strong>{% else %}–{% endif %};
+            when they didn't: {% if o.win_rate_unviewed is not None %}<strong>{{ o.win_rate_unviewed }}%</strong>{% else %}–{% endif %}.
+            {% elif r.won < 2 %}"Opened by client" isn't counted: with fewer than 2 hires in this range there's no way to check that Upwork kept it.
+            {% else %}Upwork doesn't keep "opened by client" for most proposals in this range (it is missing even on jobs you were hired for), so it isn't counted.
+            {% endif %}{% if r.share_of_hires is not None %}Of the jobs that hired someone, it was you {{ r.share_of_hires }}% of the time.{% endif %}
+          </p>
+        </div>
+        <div class="col-lg-7 mb-3">
+          <h6 class="text-muted">Sent and hired per {{ summary.trend.unit }}</h6>
+          <div id="proposals_trend" style="height: 230px"></div>
+          <table class="table table-sm data-table mt-2 mb-2">
+            <thead><tr><th>Contract</th><th class="num">Sent</th><th class="num">Hired</th><th class="num">Win rate</th><th class="num">Median bid</th></tr></thead>
+            <tbody>{% for t in o.by_type %}<tr><td>{{ t.label }}</td><td class="num">{{ t.sent|intcomma }}</td><td class="num">{{ t.won }}</td><td class="num">{{ t.win_rate|default:0 }}%</td><td class="num">{% if t.median_bid %}${{ t.median_bid|floatformat:2|intcomma }}{% else %}–{% endif %}</td></tr>{% endfor %}</tbody>
+          </table>
+          {% if o.interviews_known %}<p class="small mb-0">
+            <span class="text-muted">People the client interviewed (median):</span>
+            jobs you won <strong>{% if o.interviews_won is not None %}{{ o.interviews_won|floatformat:"-1" }}{% else %}–{% endif %}</strong>,
+            jobs someone else won <strong>{% if o.interviews_lost is not None %}{{ o.interviews_lost|floatformat:"-1" }}{% else %}–{% endif %}</strong>.
+          </p>{% else %}<p class="small text-muted mb-0">Interview counts are missing for most jobs in this range, so they aren't compared.</p>{% endif %}
+        </div>
+      </div>
+      {% endif %}
+    </div></div>
 
     {% if summary.advice %}
     <div class="card mb-3"><div class="card-body">
@@ -74,7 +143,7 @@
     <div class="row">
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
         <h5>Bid position and who got hired</h5>
-        <p class="small text-muted mb-2">Hourly jobs where Upwork shows the average bid ({{ p.count }}). Upwork gives these numbers only while a proposal is active, so older and archived proposals are missing.</p>
+        <p class="small text-muted mb-2">Hourly jobs in this range where Upwork shows the average bid ({{ p.count }}). Upwork gives these numbers only while a proposal is active, so older and archived proposals are missing.</p>
         <table class="table table-sm data-table mb-0">
           <thead><tr><th>Your bid</th><th class="num">Jobs</th><th class="num">You hired</th><th class="num">Other hired</th><th class="txt">You got the hire</th></tr></thead>
           <tbody>
@@ -95,13 +164,19 @@
       </div></div></div>
 
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
-        <h5>Proposals per year</h5>
+        <h5>Proposals per year <small class="text-muted">(whole history)</small></h5>
         <div id="proposals_years" style="height: 260px"></div>
       </div></div></div>
     </div>
 
     <div class="card mb-3"><div class="card-body">
-      <h5>Job posts you applied to, last {{ summary.recent_months }} months</h5>
+      <h5>Job posts you applied to: {{ rng.label }} <small class="text-muted">(<span id="outcome-shown">{{ r.total|intcomma }}</span>)</small></h5>
+      {% if r.total %}
+      <div class="btn-group btn-group-sm flex-wrap mb-2" role="group" aria-label="Filter by outcome" id="outcome-filter">
+        <button type="button" class="btn btn-outline-secondary active" data-outcome="" aria-pressed="true">All <span class="badge badge-light">{{ r.total|intcomma }}</span></button>
+        {% for x in o.outcomes %}{% if x.count %}<button type="button" class="btn btn-outline-secondary" data-outcome="{{ x.key }}" aria-pressed="false"><span class="legend-dot seg-{{ x.key }}"></span>{{ x.label }} <span class="badge badge-light">{{ x.count|intcomma }}</span></button>{% endif %}{% endfor %}
+      </div>
+      {% endif %}
       <p class="small text-muted">"Avg bid" and "Interviewed" are the job's average bid across all applicants and the average bid of those invited to interview. Colours: green up to 1.2× the average, amber up to 2×, red above.</p>
       <div class="table-responsive">
       <table class="table table-sm table-hover data-table">
@@ -112,7 +187,7 @@
         </tr></thead>
         <tbody>
         {% for row in summary.rows %}
-          <tr>
+          <tr data-outcome="{{ row.outcome }}">
             <td>
               {% if row.url %}<a href="{{ row.url }}" target="_blank" rel="noopener">{{ row.title }}</a>{% else %}{{ row.title }}{% endif %}
               <span class="sub">{{ row.status }}{% if row.reason %} · {{ row.reason }}{% endif %}{% if row.viewed %} · viewed by client{% endif %}</span>
@@ -128,8 +203,9 @@
             <td class="txt">{% if row.client_days is not None %}{{ row.client_days }} days ago{% else %}<span class="text-muted">–</span>{% endif %}</td>
           </tr>
         {% empty %}
-          <tr><td colspan="10" class="text-muted">No proposals in the last {{ summary.recent_months }} months.</td></tr>
+          <tr><td colspan="10" class="text-muted">No proposals in this range.</td></tr>
         {% endfor %}
+          <tr id="outcome-none" class="d-none"><td colspan="10" class="text-muted">No proposals with this outcome in this range.</td></tr>
         </tbody>
       </table>
       </div>
@@ -137,7 +213,7 @@
 
     <div class="row">
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
-        <h5>By year</h5>
+        <h5>By year <small class="text-muted">(whole history)</small></h5>
         <table class="table table-sm data-table mb-0">
           <thead><tr><th>Year</th><th class="num">Sent</th><th class="num">Hired</th><th class="num">Win rate</th><th class="num">Other hired</th><th class="num">No hire</th><th class="num">Median hourly bid</th></tr></thead>
           <tbody>
@@ -152,7 +228,7 @@
         </table>
       </div></div></div>
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
-        <h5>Why proposals were closed</h5>
+        <h5>Why proposals were closed <small class="text-muted">({{ rng.label|lower }})</small></h5>
         <table class="table table-sm data-table mb-0">
           <thead><tr><th>Reason</th><th class="num">Proposals</th></tr></thead>
           <tbody>
@@ -174,6 +250,53 @@
 <script>
   $(function () {
     var d = JSON.parse(document.getElementById('proposals-data').textContent);
+
+    // Outcome filter: shows only the rows with the chosen outcome, kept in the URL.
+    var filter = document.getElementById('outcome-filter');
+    if (filter) {
+      var rows = document.querySelectorAll('tbody tr[data-outcome]');
+      var apply = function (key) {
+        var btn = filter.querySelector('[data-outcome="' + key + '"]') || filter.querySelector('[data-outcome=""]');
+        key = btn.getAttribute('data-outcome');
+        filter.querySelectorAll('button').forEach(function (b) {
+          var on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        var shown = 0;
+        rows.forEach(function (tr) {
+          var match = !key || tr.getAttribute('data-outcome') === key;
+          tr.classList.toggle('d-none', !match);
+          if (match) shown++;
+        });
+        document.getElementById('outcome-none').classList.toggle('d-none', shown > 0);
+        document.getElementById('outcome-shown').textContent = key ? shown + ' of ' + rows.length : rows.length;
+        var url = new URL(window.location);
+        if (key) { url.searchParams.set('outcome', key); } else { url.searchParams.delete('outcome'); }
+        url.searchParams.delete('refresh');
+        var input = document.getElementById('outcome-input');
+        if (input) { input.value = key; input.disabled = !key; }
+        history.replaceState(null, '', url);
+      };
+      filter.addEventListener('click', function (e) {
+        var b = e.target.closest('button');
+        if (b) apply(b.getAttribute('data-outcome'));
+      });
+      var start = new URLSearchParams(window.location.search).get('outcome');
+      if (start) apply(start);
+    }
+    if (document.getElementById('proposals_trend')) {
+      Highcharts.chart('proposals_trend', {
+        chart: { type: 'column' }, title: { text: null }, legend: { enabled: true },
+        xAxis: { categories: d.trend.points.map(function (r) { return r[0]; }) },
+        yAxis: { title: { text: 'Proposals' }, allowDecimals: false },
+        plotOptions: { column: { grouping: false } },
+        series: [
+          { name: 'Sent', data: d.trend.points.map(function (r) { return r[1]; }), color: '#adb5bd' },
+          { name: 'Hired', data: d.trend.points.map(function (r) { return r[2]; }), color: '#14a800', pointPadding: 0.25 }
+        ]
+      });
+    }
     Highcharts.chart('proposals_years', {
       chart: { type: 'column' }, title: { text: null },
       xAxis: { categories: d.years.map(function (r) { return String(r[0]); }) },

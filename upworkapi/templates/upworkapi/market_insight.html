@@ -17,11 +17,14 @@
   .data-table .sub { display: block; font-size: 80%; color: #6c757d; font-weight: normal; }
   .data-table .job-meta { font-size: 80%; color: #6c757d; }
   .market-wide { max-width: 1680px; margin-left: auto; margin-right: auto; padding-left: 2rem; padding-right: 2rem; }
-  .verdict-card { border-left: 4px solid #adb5bd; }
-  .verdict-card.tone-success { border-left-color: #14a800; }
-  .verdict-card.tone-warning { border-left-color: #f0ad4e; }
-  .verdict-card.tone-danger { border-left-color: #d9534f; }
-  .verdict-card.tone-info { border-left-color: #17a2b8; }
+  .fit-good { color: #14a800; font-weight: 600; }
+  .fit-warn { color: #b8860b; font-weight: 600; }
+  .fit-bad { color: #d9534f; font-weight: 600; }
+  .insight-card { border-left: 4px solid #adb5bd; }
+  .insight-card.tone-success { border-left-color: #14a800; }
+  .insight-card.tone-warning { border-left-color: #f0ad4e; }
+  .insight-card.tone-danger { border-left-color: #d9534f; }
+  .insight-card.tone-info { border-left-color: #17a2b8; }
   .heat { height: 8px; border-radius: 4px; background: #e9ecef; overflow: hidden; min-width: 80px; }
   .heat > span { display: block; height: 100%; }
   /* Better = greener: Hot (dark green) > Warm (green) > Mild (amber) > Cold (red). */
@@ -39,23 +42,23 @@
         <a class="btn btn-sm {% if key == preset %}btn-success{% else %}btn-outline-success{% endif %} mb-1"
            href="?preset={{ key }}">{{ p.label }}</a>
       {% endfor %}
-      <a class="btn btn-sm btn-link mb-1" href="{% url 'market_insight' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}">Full market data →</a>
+      <a class="btn btn-sm btn-link mb-1" href="{% url 'market_data' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}">Full market data →</a>
     </div>
 
-    {% if verdict %}
-    <h4 class="mt-3">{{ verdict.headline }}</h4>
+    {% if summary %}
+    <h4 class="mt-3">{{ summary.headline }}</h4>
     <p class="text-muted small">
       From {{ insight.sample_size|intcomma }} relevant jobs posted in the last {{ insight.days }} days.
-      {% if verdict.position %}Your numbers come from your own time reports over the last {{ verdict.position.days }} days
-      ({{ verdict.position.hours|intcomma }} hours, ${{ verdict.position.earnings|floatformat:0|intcomma }}).{% else %}
-      No hourly work was found in your last 180 days, so the verdict uses market data only.{% endif %}
+      {% if summary.position %}Your numbers come from your own time reports over the last {{ summary.position.days }} days
+      ({{ summary.position.hours|intcomma }} hours, ${{ summary.position.earnings|floatformat:0|intcomma }}).{% else %}
+      No hourly work was found in your last 180 days, so the insight uses market data only.{% endif %}
     </p>
 
     {% if insight.rate_points or insight.fixed_points %}
     <div class="card mb-3"><div class="card-body">
       <div class="d-flex flex-wrap align-items-baseline justify-content-between">
         <h5 class="mb-1">Job Posts that fit your rate</h5>
-        {% if verdict.position %}<span class="small text-muted">Your effective rate: <strong>${{ verdict.position.rate }}/hr</strong></span>{% endif %}
+        {% if summary.position %}<span class="small text-muted">Your effective rate: <strong>${{ summary.position.rate }}/hr</strong></span>{% endif %}
       </div>
       <p class="mb-2" style="font-size:1.15rem">
         At <strong>$<span id="fit-rate"></span>/hr</strong>,
@@ -122,9 +125,9 @@
     {% endif %}
 
     <div class="row">
-    {% for c in verdict.cards %}
+    {% for c in summary.cards %}
       <div class="col-lg-6 mb-2 d-flex">
-        <div class="card verdict-card tone-{{ c.tone }} flex-fill"><div class="card-body py-2">
+        <div class="card insight-card tone-{{ c.tone }} flex-fill"><div class="card-body py-2">
           <strong>{{ c.title }}</strong>
           <div class="small">{{ c.body }}</div>
         </div></div>
@@ -138,15 +141,20 @@
         Heat (0–100) weighs, equally, pay against the market, client quality, competition and activity.
         Competition counts applicants and interviews, and drops when the client sent 20+ invites. Activity mixes how new the post is
         with when the client was last active. Filled jobs score 0, and jobs with scam warnings are left out.
+        Your bid position puts your effective rate next to the job's bids: green when it is up to 1.1× what the client's interviewed
+        applicants bid (or the average, when that is unknown), amber up to 1.5×, red above. "Client prefers" compares the average bid of
+        interviewed applicants with everyone's: under 0.9× is low bids, over 1.1× high bids.
         Connects are an estimate (±3) from 36 sampled jobs; USD uses ${{ insight.connect_price }} per Connect.
         Hot {{ insight.heat_counts.Hot }} · Warm {{ insight.heat_counts.Warm }} · Mild {{ insight.heat_counts.Mild }} · Cold {{ insight.heat_counts.Cold }}
       </p>
       <table class="table table-sm data-table">
         <thead><tr>
           <th style="width:110px">Heat</th>
-          <th>Job post</th>
+          <th style="min-width: 260px">Job post</th>
           <th class="num">Budget</th>
           <th class="num">Bids<span class="sub">min–max · avg</span></th>
+          <th class="num">Your bid position<span class="sub">{% if summary.position %}${{ summary.position.rate }}/hr vs avg{% else %}your rate unknown{% endif %}</span></th>
+          <th class="txt">Client prefers<span class="sub">interviewed vs avg</span></th>
           <th class="num">Applicants</th>
           <th class="num">Hire chance</th>
           <th class="num">Connects</th>
@@ -165,6 +173,8 @@
               </div></td>
             <td class="num">{% if j.type == "FIXED" %}<strong>${{ j.fixed_amount|floatformat:0|intcomma }}</strong><span class="sub">fixed</span>{% elif j.hourly_max %}<strong>${{ j.hourly_min|default:j.hourly_max|floatformat:0 }}–{{ j.hourly_max|floatformat:0 }}</strong><span class="sub">per hour</span>{% else %}–<span class="sub">no budget</span>{% endif %}</td>
             <td class="num">{% if j.bid_avg %}${{ j.bid_min|floatformat:0 }}–{{ j.bid_max|floatformat:0 }}<span class="sub">avg ${{ j.bid_avg|floatformat:0 }}{% if j.bid_interviewed %} · interviewed ${{ j.bid_interviewed|floatformat:0 }}{% endif %}</span>{% else %}–{% endif %}</td>
+            <td class="num">{% with f=j.bid_fit.position %}{% if f %}<span class="fit-{{ f.tone }}">{{ f.ratio|floatformat:1 }}× avg</span>{% if f.vs_interviewed %}<span class="sub">{{ f.vs_interviewed|floatformat:1 }}× interviewed</span>{% endif %}{% if f.where %}<span class="sub">{{ f.where }}</span>{% endif %}{% else %}<span class="text-muted">–</span>{% endif %}{% endwith %}</td>
+            <td class="txt">{% with c=j.bid_fit.prefers %}{% if c %}<strong>{{ c.label }}</strong><span class="sub">${{ j.bid_interviewed|floatformat:0 }} vs ${{ j.bid_avg|floatformat:0 }}</span>{% else %}<span class="text-muted">–</span>{% endif %}{% endwith %}</td>
             <td class="num">{{ j.applicants }}</td>
             <td class="num">{% if j.hire_chance is not None %}{% widthratio j.hire_chance 1 100 %}%{% else %}–{% endif %}</td>
             <td class="num">~{{ j.connects.est }}<span class="sub">${{ j.connects.usd|floatformat:2 }} · {{ j.connects.low }}–{{ j.connects.high }}</span></td>
@@ -305,8 +315,8 @@
       }).join('');
     }
     var weeks = {{ insight.days }} / 7;
-    var start = {% if verdict.position %}{{ verdict.position.rate }}{% else %}{{ insight.hourly_budget.median|default:20 }}{% endif %};
-    var mine = {% if verdict.position %}{{ verdict.position.rate }}{% else %}null{% endif %};
+    var start = {% if summary.position %}{{ summary.position.rate }}{% else %}{{ insight.hourly_budget.median|default:20 }}{% endif %};
+    var mine = {% if summary.position %}{{ summary.position.rate }}{% else %}null{% endif %};
     function money(v) { return Number.isInteger(v) ? String(v) : v.toFixed(2); }
     function fit(rate) {
       var jobs = 0, proven = 0;

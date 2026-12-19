@@ -16,6 +16,7 @@ Including another URLconf
 
 from django.contrib import admin
 from django.urls import path
+from django.views.generic import RedirectView
 from .views import home, about, contact
 from upworkapi.views import auth, reports, debug, market, proposals
 
@@ -64,8 +65,13 @@ urlpatterns = [
         name="all_time_earning_month",
     ),
     path("timereport/", reports.timereport_graph, name="timereport_graph"),
-    path("market/", market.market_insight, name="market_insight"),
-    path("market/verdict/", market.market_verdict, name="market_verdict"),
+    path("market/", market.market_data, name="market_data"),
+    path("market/insight/", market.market_insight, name="market_insight"),
+    # Old address of the insight page, kept for bookmarks.
+    path(
+        "market/verdict/",
+        RedirectView.as_view(pattern_name="market_insight", query_string=True),
+    ),
     path("proposals/", proposals.my_proposals, name="my_proposals"),
     path(
         "earning/<int:year>/<int:month>/client/<str:client_name>/",

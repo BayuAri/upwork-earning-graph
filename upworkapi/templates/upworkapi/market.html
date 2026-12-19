@@ -24,7 +24,7 @@
            href="?preset={{ key }}">{{ p.label }}</a>
       {% endfor %}
     </div>
-    <p><a class="btn btn-sm btn-dark" href="{% url 'market_verdict' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}"><i class="fa fa-fire"></i> See the insight, hot jobs and scam alerts</a></p>
+    <p><a class="btn btn-sm btn-dark" href="{% url 'market_insight' %}?{% if query %}q={{ query|urlencode }}{% else %}preset={{ preset }}{% endif %}"><i class="fa fa-fire"></i> See the insight, hot jobs and scam alerts</a></p>
     <form class="form-inline mb-3" method="get">
       <input type="text" class="form-control mr-sm-2 mb-2 col-lg-5" name="q" value="{{ query }}"
              placeholder="Custom search, e.g. playwright OR cypress (overrides the preset)">
