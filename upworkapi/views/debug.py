@@ -241,6 +241,75 @@ def _run_probe(access_token, tenant_id, query):
     }
 
 
+SCHEMA_QUERY = """
+query {
+  __schema {
+    types {
+      name kind
+      fields {
+        name type { name kind ofType { name kind ofType { name kind } } }
+        args { name type { name kind ofType { name kind ofType { name kind } } } }
+      }
+      inputFields { name type { name kind ofType { name kind ofType { name kind } } } }
+    }
+  }
+}
+"""
+
+
+# What the client's own history says about one job (no other freelancers' data).
+CLIENT_HISTORY_QUERY = """
+query {
+  clientsWorkHistory(jobId: "%s") {
+    startDate endDate status
+    jobInfo { title type }
+    feedback { score feedbackSuppressed }
+    feedbackToClient { score feedbackSuppressed }
+  }
+}
+"""
+
+
+def _type_name(t):
+    while t and not t.get("name"):
+        t = t.get("ofType")
+    return (t or {}).get("name")
+
+
+def _schema_search(access_token, tenant_id, search):
+    """Types and fields whose names contain any of the comma-separated words.
+
+    Reads the API schema (introspection) only; no account data.
+    """
+    words = [w.strip().lower() for w in search.split(",") if w.strip()]
+    result = _run_probe(access_token, tenant_id, SCHEMA_QUERY)
+    types = (((result.get("data") or {}).get("__schema") or {}).get("types")) or []
+    matches = []
+    for t in types:
+        name = t.get("name") or ""
+        if name.startswith("__"):
+            continue
+        fields = (t.get("fields") or []) + (t.get("inputFields") or [])
+        type_hit = any(w in name.lower() for w in words)
+        hits = []
+        for f in fields:
+            if not (type_hit or any(w in f["name"].lower() for w in words)):
+                continue
+            args = ", ".join(
+                f"{a['name']}: {_type_name(a.get('type'))}" for a in f.get("args") or []
+            )
+            sig = f"({args})" if args else ""
+            hits.append(f"{f['name']}{sig}: {_type_name(f.get('type'))}")
+        if type_hit or hits:
+            matches.append({"type": name, "kind": t.get("kind"), "fields": hits})
+    return {
+        "status": result.get("status"),
+        "errors": result.get("errors"),
+        "types_in_schema": len(types),
+        "matches": matches,
+    }
+
+
 def scope_probe(request):
     """Report which market-insight queries the current OAuth token may call.
 
@@ -255,8 +324,25 @@ def scope_probe(request):
             {"error": "Not logged in to Upwork. Open /auth/ first."}, status=401
         )
     tenant_id = request.session.get("tenant_id")
+    search = request.GET.get("search")
+    if search:
+        return JsonResponse(
+            _schema_search(access_token, tenant_id, search),
+            json_dumps_params={"indent": 2},
+        )
+    job = request.GET.get("job") or ""
+    if job:
+        if not job.isdigit():
+            return JsonResponse({"error": "job must be a numeric job id"}, status=400)
+        return JsonResponse(
+            _run_probe(access_token, tenant_id, CLIENT_HISTORY_QUERY % job),
+            json_dumps_params={"indent": 2},
+        )
+    only = {n for n in (request.GET.get("only") or "").split(",") if n}
     results = {}
     for name, probe in SCOPE_PROBES.items():
+        if only and name not in only:
+            continue
         result = _run_probe(access_token, tenant_id, probe["query"])
         results[name] = {"purpose": probe["purpose"], **result}
     summary = {name: r["status"] for name, r in results.items()}
