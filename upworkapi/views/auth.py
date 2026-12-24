@@ -9,6 +9,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from upworkapi.utils import upwork_client
+from upworkapi.views import app_signin
 import traceback
 from django.http import HttpResponse, HttpResponseBadRequest
 import json
@@ -31,6 +32,12 @@ def auth_view(request):
 def callback(request):
     code = request.GET.get("code")
     state = request.GET.get("state")
+    app_signin_data = app_signin.pending(request)
+    if app_signin_data:
+        return app_signin.finish(
+            request, app_signin_data, _build_authorization_response(request)
+        )
+
     oauth_error = request.GET.get("error")
     oauth_error_desc = request.GET.get("error_description")
 
@@ -51,111 +58,11 @@ def callback(request):
     client = upwork_client.get_client()
     authz_code = _build_authorization_response(request)
 
-    data = None  # <-- kunci: selalu terdefinisi
+    debug = {}  # GraphQL response, shown if something fails after it
 
     try:
         token = client.get_access_token(authz_code)
-        if (
-            isinstance(token, dict)
-            and token.get("expires_in")
-            and not token.get("expires_at")
-        ):
-            try:
-                token["expires_at"] = time.time() + int(token["expires_in"])
-            except (TypeError, ValueError):
-                pass
-        request.session["token"] = token
-
-        access_token = _extract_access_token(token, client)
-        if not access_token:
-            raise Exception("access_token not found")
-
-        request.session["access_token"] = access_token
-
-        tenant_items = list_tenants(access_token)
-        if tenant_items:
-            request.session["tenant_ids"] = [
-                str(t.get("organizationId"))
-                for t in tenant_items
-                if t.get("organizationId")
-            ]
-            request.session["tenant_names"] = [
-                t.get("title") or "" for t in tenant_items
-            ]
-
-        tenant_id = get_tenant_id(access_token)
-        if tenant_id:
-            request.session["tenant_id"] = tenant_id
-
-        query = """
-        query {
-            user {
-                rid
-                email
-                photoUrl
-                freelancerProfile {
-                    fullName
-                    firstName
-                    lastName
-                    personalData { profileUrl }
-                }
-            }
-        }
-        """
-
-        data = graphql.Api(client).execute({"query": query})
-
-        # Kalau GraphQL gagal, tampilkan response mentah
-        if (
-            not isinstance(data, dict)
-            or "data" not in data
-            or not data["data"]
-            or not data["data"].get("user")
-        ):
-            # SessionMiddleware skips saving on 5xx; keep the token so
-            # /debug/scope-probe/ can still diagnose the missing scopes.
-            request.session.save()
-            return HttpResponse(
-                "GraphQL user query failed:\n\n" + json.dumps(data, indent=2),
-                status=500,
-                content_type="text/plain",
-            )
-
-        user_data = data["data"]["user"]
-
-        user, _ = User.objects.update_or_create(
-            username=user_data["rid"],
-            defaults={
-                "email": user_data.get("email", ""),
-                "first_name": user_data["freelancerProfile"].get("firstName", ""),
-                "last_name": user_data["freelancerProfile"].get("lastName", ""),
-            },
-        )
-
-        auth_user = authenticate(upwork_id=user.username)
-        if not auth_user:
-            return HttpResponse(
-                "authenticate(upwork_id=...) returned None.\n"
-                "Fix AUTHENTICATION_BACKENDS.\n"
-                f"username={user.username}\n",
-                status=500,
-                content_type="text/plain",
-            )
-
-        login(request, auth_user)
-
-        profile_url = user_data["freelancerProfile"]["personalData"].get("profileUrl")
-        request.session["upwork_auth"] = {
-            "fullname": user_data["freelancerProfile"].get("fullName", ""),
-            "profile_picture": user_data.get("photoUrl"),
-            "profile_url": profile_url,
-        }
-        profile_key = _extract_profile_key(profile_url)
-        if profile_key:
-            request.session["freelancer_reference"] = profile_key
-
-        messages.success(request, "Authentication Success.")
-        return redirect("earning_graph")
+        return sign_in_with_token(request, client, token, debug)
 
     except MissingTokenError:
         logger.exception(
@@ -195,8 +102,8 @@ def callback(request):
             bool(expected and state == expected),
         )
         extra = ""
-        if data is not None:
-            extra = "\n\nGraphQL response:\n" + json.dumps(data, indent=2)
+        if "data" in debug:
+            extra = "\n\nGraphQL response:\n" + json.dumps(debug["data"], indent=2)
         return HttpResponse(
             "Callback exception:\n\n"
             + repr(e)
@@ -206,6 +113,110 @@ def callback(request):
             status=500,
             content_type="text/plain",
         )
+
+
+def sign_in_with_token(request, client, token, debug):
+    """Log the owner of this Upwork token in and open their dashboard."""
+    if (
+        isinstance(token, dict)
+        and token.get("expires_in")
+        and not token.get("expires_at")
+    ):
+        try:
+            token["expires_at"] = time.time() + int(token["expires_in"])
+        except (TypeError, ValueError):
+            pass
+    request.session["token"] = token
+
+    access_token = _extract_access_token(token, client)
+    if not access_token:
+        raise Exception("access_token not found")
+
+    request.session["access_token"] = access_token
+
+    tenant_items = list_tenants(access_token)
+    if tenant_items:
+        request.session["tenant_ids"] = [
+            str(t.get("organizationId"))
+            for t in tenant_items
+            if t.get("organizationId")
+        ]
+        request.session["tenant_names"] = [t.get("title") or "" for t in tenant_items]
+
+    tenant_id = get_tenant_id(access_token)
+    if tenant_id:
+        request.session["tenant_id"] = tenant_id
+
+    query = """
+    query {
+        user {
+            rid
+            email
+            photoUrl
+            freelancerProfile {
+                fullName
+                firstName
+                lastName
+                personalData { profileUrl }
+            }
+        }
+    }
+    """
+
+    data = graphql.Api(client).execute({"query": query})
+    debug["data"] = data
+
+    # Kalau GraphQL gagal, tampilkan response mentah
+    if (
+        not isinstance(data, dict)
+        or "data" not in data
+        or not data["data"]
+        or not data["data"].get("user")
+    ):
+        # SessionMiddleware skips saving on 5xx; keep the token so
+        # /debug/scope-probe/ can still diagnose the missing scopes.
+        request.session.save()
+        return HttpResponse(
+            "GraphQL user query failed:\n\n" + json.dumps(data, indent=2),
+            status=500,
+            content_type="text/plain",
+        )
+
+    user_data = data["data"]["user"]
+
+    user, _ = User.objects.update_or_create(
+        username=user_data["rid"],
+        defaults={
+            "email": user_data.get("email", ""),
+            "first_name": user_data["freelancerProfile"].get("firstName", ""),
+            "last_name": user_data["freelancerProfile"].get("lastName", ""),
+        },
+    )
+
+    auth_user = authenticate(upwork_id=user.username)
+    if not auth_user:
+        return HttpResponse(
+            "authenticate(upwork_id=...) returned None.\n"
+            "Fix AUTHENTICATION_BACKENDS.\n"
+            f"username={user.username}\n",
+            status=500,
+            content_type="text/plain",
+        )
+
+    login(request, auth_user)
+
+    profile_url = user_data["freelancerProfile"]["personalData"].get("profileUrl")
+    request.session["upwork_auth"] = {
+        "fullname": user_data["freelancerProfile"].get("fullName", ""),
+        "profile_picture": user_data.get("photoUrl"),
+        "profile_url": profile_url,
+    }
+    profile_key = _extract_profile_key(profile_url)
+    if profile_key:
+        request.session["freelancer_reference"] = profile_key
+
+    messages.success(request, "Authentication Success.")
+    return redirect("earning_graph")
 
 
 def disconnect(request):

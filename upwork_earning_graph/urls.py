@@ -18,7 +18,7 @@ from django.contrib import admin
 from django.urls import path
 from django.views.generic import RedirectView
 from .views import home, about, contact
-from upworkapi.views import auth, reports, debug, market, proposals
+from upworkapi.views import app_signin, auth, reports, debug, market, proposals
 
 
 urlpatterns = [
@@ -31,6 +31,11 @@ urlpatterns = [
     # Upwork requires an exact redirect URI match; support both /callback and /callback/
     # to avoid APPEND_SLASH redirects during OAuth.
     path("callback", auth.callback),
+    # Sign-in for the Mac app (see desktop/)
+    path("app/", app_signin.status, name="app_signin_status"),
+    path("app/authorize/", app_signin.authorize, name="app_authorize"),
+    path("app/token/", app_signin.token, name="app_token"),
+    path("app/refresh/", app_signin.refresh, name="app_refresh"),
     path("logout/", auth.disconnect, name="logout"),
     path("earning/", reports.earning_graph, name="earning_graph"),
     path("earning/total/", reports.total_earning_graph_trx, name="total_earning_graph"),

@@ -8,6 +8,10 @@ from requests_oauthlib import OAuth2Session
 
 
 class UpworkTokenRefreshMiddleware:
+    # Pages that must work without a valid Upwork token.
+    exempt_paths = ("/auth", "/callback", "/app/")
+    leeway_seconds = 120
+
     def __init__(self, get_response):
         self.get_response = get_response
 
@@ -15,7 +19,7 @@ class UpworkTokenRefreshMiddleware:
         if request.path.startswith("/static/"):
             return self.get_response(request)
 
-        if request.path.startswith("/auth") or request.path.startswith("/callback"):
+        if request.path.startswith(self.exempt_paths):
             return self.get_response(request)
 
         token = request.session.get("token")
@@ -23,9 +27,9 @@ class UpworkTokenRefreshMiddleware:
             return self.get_response(request)
 
         _ensure_expires_at(token)
-        if _needs_refresh(token):
+        if _needs_refresh(token, self.leeway_seconds):
             try:
-                refreshed = _refresh_token(token)
+                refreshed = self.refresh(token)
                 request.session["token"] = refreshed
                 access_token = refreshed.get("access_token") or refreshed.get("token")
                 if access_token:
@@ -38,6 +42,9 @@ class UpworkTokenRefreshMiddleware:
                 return redirect("auth")
 
         return self.get_response(request)
+
+    def refresh(self, token):
+        return _refresh_token(token)
 
 
 def _ensure_expires_at(token):
