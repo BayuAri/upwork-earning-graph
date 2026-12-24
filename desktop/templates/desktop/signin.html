@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+
+{% block body %}
+<div class="text-center py-5">
+  <h3 id="signin-title">Continue in your browser</h3>
+  <p class="lead" id="signin-text">Upwork's sign-in page is open in your browser. This window continues by itself once you approve.</p>
+  <p><a class="btn btn-outline-success" href="{% url 'auth' %}">Open the sign-in page again</a></p>
+</div>
+{% endblock %}
+
+{% block js_extra %}
+<script>
+  (function () {
+    function stop(title, text) {
+      document.getElementById('signin-title').textContent = title;
+      document.getElementById('signin-text').textContent = text;
+    }
+    function check() {
+      fetch("{% url 'desktop_signin_status' %}").then(function (r) { return r.json(); }).then(function (d) {
+        if (d.status === 'ok') { window.location.replace(d.next); return; }
+        if (d.status === 'error') { stop('Sign-in was not completed', d.message); return; }
+        if (d.status === 'expired') { stop('The sign-in timed out', 'Open the sign-in page again to retry.'); return; }
+        setTimeout(check, 1000);
+      }).catch(function () { setTimeout(check, 2000); });
+    }
+    check();
+  })();
+</script>
+{% endblock %}

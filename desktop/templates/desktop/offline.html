@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+
+{% block body %}
+<div class="text-center py-5">
+  <h3>Can't renew your Upwork sign-in right now</h3>
+  <p class="lead">Check your internet connection, then try again. You are still signed in.</p>
+  <p><a class="btn btn-success" href="{{ request.get_full_path }}">Try again</a></p>
+</div>
+{% endblock %}

@@ -11,3 +11,7 @@ venv/
 *.example
 .env.example
 README.md
+
+# macOS app build output
+/build/
+/dist/

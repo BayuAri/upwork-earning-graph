@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block body %}
+<div class="row justify-content-center"><div class="col-lg-7">
+  <h3>Use your own Upwork API key</h3>
+  {% if own_key %}
+  <div class="alert alert-info">
+    You are using your own API key.
+    <form method="post" class="mt-2">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" name="forget" value="1" type="submit">Remove it and sign in through {{ website }}</button></form>
+  </div>
+  {% else %}
+  <p>You don't need this: <a href="{% url 'home' %}">sign in</a> works without a key, through {{ website }}. This is for people who already have their own key from Upwork.</p>
+  {% endif %}
+  <p class="text-muted">The key and secret are saved in the Keychain on this Mac and sent only to Upwork. Saving a key signs you out.</p>
+  {% if error %}<div class="alert alert-danger">{{ error }}</div>{% endif %}
+  <form method="post" autocomplete="off">
+    {% csrf_token %}
+    <div class="form-group">
+      <label for="public_key">Key</label>
+      <input class="form-control" id="public_key" name="public_key" value="{{ public_key }}" spellcheck="false" required>
+    </div>
+    <div class="form-group">
+      <label for="secret_key">Secret</label>
+      <input class="form-control" id="secret_key" name="secret_key" type="password" autocomplete="off" required>
+    </div>
+    <div class="form-group">
+      <label for="callback_url">Callback URL</label>
+      <input class="form-control" id="callback_url" name="callback_url" value="{{ callback_url }}" spellcheck="false" required>
+      <small class="form-text text-muted">Must be exactly the same as the callback URL of the key on Upwork.</small>
+    </div>
+    <button class="btn btn-success" type="submit">Save key</button>
+  </form>
+</div></div>
+{% endblock %}
