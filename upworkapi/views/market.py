@@ -93,6 +93,17 @@ def _load(request, access_token, search):
     return result
 
 
+def _my_rate(request, access_token):
+    """The freelancer's effective hourly rate ({} when there is none), cached."""
+    tenant_id = request.session.get("tenant_id")
+    key = f"market_my_rate:{request.user.pk}:{tenant_id}"
+    my_rate = cache.get(key)
+    if my_rate is None:
+        my_rate = fetch_my_rate(access_token, tenant_id, today=date.today()) or {}
+        cache.set(key, my_rate, MARKET_CACHE_SECONDS)
+    return my_rate
+
+
 @login_required(login_url="/")
 def market_data(request):
     access_token = _access_token(request)
@@ -151,11 +162,7 @@ def market_insight(request):
         messages.error(request, f"Upwork job search failed: {exc}")
         return render(request, "upworkapi/market_insight.html", context)
 
-    rate_key = f"market_my_rate:{request.user.pk}:{tenant_id}"
-    my_rate = cache.get(rate_key)
-    if my_rate is None:
-        my_rate = fetch_my_rate(access_token, tenant_id, today=date.today()) or {}
-        cache.set(rate_key, my_rate, MARKET_CACHE_SECONDS)
+    my_rate = _my_rate(request, access_token)
 
     bal_key = f"market_connects:{request.user.pk}:{tenant_id}"
     balance = cache.get(bal_key)

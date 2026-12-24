@@ -18,7 +18,15 @@ from django.contrib import admin
 from django.urls import path
 from django.views.generic import RedirectView
 from .views import home, about, contact
-from upworkapi.views import app_signin, auth, reports, debug, market, proposals
+from upworkapi.views import (
+    app_signin,
+    auth,
+    debug,
+    feasibility,
+    market,
+    proposals,
+    reports,
+)
 
 
 urlpatterns = [
@@ -77,6 +85,7 @@ urlpatterns = [
         "market/verdict/",
         RedirectView.as_view(pattern_name="market_insight", query_string=True),
     ),
+    path("market/feasibility/", feasibility.job_feasibility, name="job_feasibility"),
     path("proposals/", proposals.my_proposals, name="my_proposals"),
     path(
         "earning/<int:year>/<int:month>/client/<str:client_name>/",
