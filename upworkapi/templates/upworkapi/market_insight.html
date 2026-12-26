@@ -69,22 +69,22 @@
       <input type="range" class="custom-range" id="fit-slider" min="5" max="120" step="1">
       <div class="d-flex justify-content-between small text-muted mb-3"><span>$5/hr</span><span>Drag to try another rate</span><span>$120/hr</span></div>
       <h6 class="mt-2">Hourly job posts</h6>
-      <table class="table table-sm mb-3" id="fit-table">
+      <div class="table-responsive"><table class="table table-sm mb-3" id="fit-table">
         <thead><tr><th>If you charge</th><th class="text-right">Job posts that offer it</th><th class="text-right">Per week</th><th class="text-right">From proven clients</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
       <h6>Fixed-price job posts</h6>
       <p class="mb-2">
         <strong><span id="fix-jobs"></span> of <span id="fix-total"></span> fixed-price job posts (<span id="fix-share"></span>%)</strong>
         offer at least <strong>$<span id="fix-floor"></span></strong>, a day (8 hours) of work at $<span class="fit-rate-copy"></span>/hr.
       </p>
-      <table class="table table-sm mb-3" id="fix-table">
+      <div class="table-responsive"><table class="table table-sm mb-3" id="fix-table">
         <thead><tr><th>Budget covers, at your rate</th><th class="text-right">Minimum budget</th><th class="text-right">Job posts that offer it</th><th class="text-right">Per week</th><th class="text-right">From proven clients</th></tr></thead>
         <tbody></tbody>
-      </table>
+      </table></div>
       {% if insight.fixed_jobs %}
       <h6>Fixed-price job posts, biggest budget first</h6>
-      <table class="table table-sm data-table mb-0" id="fixed-list">
+      <div class="table-responsive"><table class="table table-sm data-table mb-0" id="fixed-list">
         <thead><tr>
           <th>Job post</th>
           <th class="num">Budget</th>
@@ -108,7 +108,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
       <p class="small text-muted mt-1 mb-0">
         Each row is one post. Duration is the client's own estimate; estimated work time is the budget divided by the rate,
         i.e. how many hours of work the budget pays for at that rate (in 8-hour days when it is more than a day). Upwork's API does not expose deadlines
@@ -147,7 +147,7 @@
         Connects are an estimate (±3) from 36 sampled jobs; USD uses ${{ insight.connect_price }} per Connect.
         Hot {{ insight.heat_counts.Hot }} · Warm {{ insight.heat_counts.Warm }} · Mild {{ insight.heat_counts.Mild }} · Cold {{ insight.heat_counts.Cold }}
       </p>
-      <table class="table table-sm data-table">
+      <div class="table-responsive"><table class="table table-sm data-table">
         <thead><tr>
           <th style="width:110px">Heat</th>
           <th style="min-width: 260px">Job post</th>
@@ -182,7 +182,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
     </div></div>
 
     {% if insight.hire.buckets %}
@@ -194,7 +194,7 @@
         Older posts are left out: once a post closes without a hire it drops out of Upwork's search, which would overstate the hire rate.
         The hire chance on each job above is the rate for its kind of client.
       </p>
-      <table class="table table-sm">
+      <div class="table-responsive"><table class="table table-sm">
         <thead><tr><th>Client</th><th class="text-right">Posts</th><th style="width:45%">Hired</th></tr></thead>
         <tbody>
         {% for b in insight.hire.buckets %}
@@ -207,9 +207,9 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
       {% if insight.hire.hired_profile and insight.hire.unhired_profile %}
-      <table class="table table-sm mb-0">
+      <div class="table-responsive"><table class="table table-sm mb-0">
         <thead><tr><th></th><th class="text-right">Hired</th><th class="text-right">No hire yet</th></tr></thead>
         <tbody>
           <tr><td>Posts</td><td class="text-right">{{ insight.hire.hired_profile.jobs }}</td><td class="text-right">{{ insight.hire.unhired_profile.jobs }}</td></tr>
@@ -219,7 +219,7 @@
           <tr><td>Median fixed budget</td><td class="text-right">{% if insight.hire.hired_profile.median_fixed %}${{ insight.hire.hired_profile.median_fixed|floatformat:0 }}{% else %}–{% endif %}</td><td class="text-right">{% if insight.hire.unhired_profile.median_fixed %}${{ insight.hire.unhired_profile.median_fixed|floatformat:0 }}{% else %}–{% endif %}</td></tr>
           <tr><td>Median applicants</td><td class="text-right">{{ insight.hire.hired_profile.median_applicants }}</td><td class="text-right">{{ insight.hire.unhired_profile.median_applicants }}</td></tr>
         </tbody>
-      </table>
+      </table></div>
       {% endif %}
     </div></div>
     {% endif %}
@@ -231,7 +231,7 @@
         Signals: asks to move to Telegram/WhatsApp or email, asks you to pay first, unusual payment methods, asks for bank or ID details,
         unverified payment, a client with no history offering far above market. A flag is a reason to check, not proof.
       </p>
-      <table class="table table-sm">
+      <div class="table-responsive"><table class="table table-sm">
         <thead><tr><th>Risk</th><th>Job</th><th>Why</th></tr></thead>
         <tbody>
         {% for j in insight.scam_alerts %}
@@ -245,13 +245,13 @@
           <tr><td colspan="3" class="text-muted">No job in this market shows scam warning signs.</td></tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
     </div></div>
 
     <div class="card mt-4 mb-4"><div class="card-body">
       <h5>Which market pays best per rival?</h5>
       <p class="small text-muted mb-2">Pay per rival = median hourly budget ÷ median applicants. Markets show up here after you open them once (data is cached for an hour).</p>
-      <table class="table table-sm">
+      <div class="table-responsive"><table class="table table-sm">
         <thead><tr><th>Market</th><th class="text-right">Jobs / day</th><th class="text-right">Median hourly</th><th class="text-right">Top quartile</th><th class="text-right">Applicants</th><th class="text-right">Pay per rival</th></tr></thead>
         <tbody>
         {% for r in comparison %}
@@ -269,7 +269,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
     </div></div>
     {% endif %}
   </div>

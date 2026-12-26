@@ -174,7 +174,7 @@
   (function () {
     var baseUrl = "{% url 'fixed_price_graph' %}";
     try {
-      window.history.replaceState({}, document.title, baseUrl);
+      {% if not desktop_app %}window.history.replaceState({}, document.title, baseUrl);{% endif %}
     } catch (e) {}
   })();
 </script>
@@ -370,9 +370,6 @@ $(function () {
       exporting: { enabled: false }
     });
 
-    setTimeout(function () { monthlyPie.reflow(); }, 0);
-    window.addEventListener('resize', function () { monthlyPie.reflow(); });
-    window.addEventListener('orientationchange', function () { monthlyPie.reflow(); });
 
   } catch (e) {
     console.error(e);

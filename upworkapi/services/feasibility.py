@@ -8,9 +8,11 @@ Data comes from the official GraphQL API only, in two steps:
   API, so the same post is then looked up there by title. Private or closed
   posts are not in search; those numbers are then *unknown*, never zero.
 
-The score is a set of plain rules, like the rest of the market pages. The
-weights and cut-offs are judgement calls, not fitted on past results, so every
-factor carries the numbers it rests on.
+The verdict weighs everything together: skills, pay, the client's record, how
+the post reads, competition, your own past results, requirements and timing,
+scaled down by the scam probability. All of it is plain rules that quote the
+numbers they rest on. The starting weights are judgement calls; learning.py
+adjusts them to the freelancer's own answers.
 """
 
 from __future__ import annotations
@@ -23,32 +25,31 @@ from urllib.parse import unquote, urlsplit
 
 import requests
 
+from upworkapi.services.activity import read_activity
+from upworkapi.services.clientinsight import client_insight, normalize_history, usd
+from upworkapi.services.learning import DEFAULT_WEIGHTS
 from upworkapi.services.market import (
     FIXED_FIT_HOURS,
     JOB_SEARCH_QUERY,
     UPWORK_GQL_URL,
+    _country,
     _datetime,
     _money,
     bid_fit,
-    client_quality,
     estimate_connects,
     normalize_job,
-    scam_flags,
-    scam_risk,
 )
+from upworkapi.services.postread import asked_countries, read_post
+from upworkapi.services.scam import estimate, find_signs
 
-WEIGHTS = {
-    "skills": 25,
-    "pay": 20,
-    "client": 20,
-    "competition": 15,
-    "requirements": 10,
-    "timing": 10,
-}
 APPLY_FROM = 65
 MAYBE_FROM = 45
 # Below this share of the total weight there is too little data for a verdict.
 MIN_COVERAGE = 50
+# Pay under this share of the freelancer's rate is a dealbreaker.
+MIN_PAY_SHARE = 0.3
+# A fixed budget under this many hours at your rate is at most a Maybe.
+MIN_FIXED_HOURS = 2
 
 ENGLISH_LEVELS = {
     "BASIC": "Basic",
@@ -176,9 +177,9 @@ query JobFeasibilityBasic($id: ID!) {
 """
 )
 
-# Asked separately, so that one denied scope does not lose the other half.
-PROFILE_QUERIES = (
-    """
+# Asked separately, so that one denied scope does not lose the others.
+PROFILE_QUERIES = {
+    "Your skills and rate": """
 query MySkills {
   user { freelancerProfile {
     personalData { chargeRate { rawValue } }
@@ -186,15 +187,62 @@ query MySkills {
   } }
 }
 """,
-    """
-query MyStanding {
-  user { freelancerProfile {
-    countryDetails { name twoLetterAbbreviation threeLetterAbbreviation }
-    aggregates { jobSuccessScore totalHours }
-  } }
+    "Your Job Success Score": """
+query MyScore {
+  user { freelancerProfile { aggregates { jobSuccessScore totalHours } } }
 }
 """,
-)
+    "Your country": """
+query MyCountry {
+  user { freelancerProfile { countryDetails { name twoLetterAbbreviation } } }
+}
+""",
+}
+
+# Fields of a past contract. The live API lacks some that its docs list, so
+# whatever it refuses is dropped (see _fetch_history). Freelancer names and
+# review comments are left out on purpose.
+HISTORY_FIELDS = {
+    "startDate": "startDate",
+    "endDate": "endDate",
+    "status": "status",
+    "jobInfo": "jobInfo { title type }",
+    "feedback": "feedback { score feedbackSuppressed }",
+    "feedbackToClient": "feedbackToClient { score feedbackSuppressed }",
+    "rate": "rate { amount }",
+    "totalCharge": "totalCharge",
+    "totalHours": "totalHours",
+}
+
+# The second query is for keys or API versions without the joining date.
+BUYER_QUERY = """
+query ClientTotals($id: ID!) {
+  jobPubDetails(id: $id) {
+    buyer {
+      avgHourlyJobsRate { amount }
+      jobs { postedCount openCount }
+      company { contractDate }
+      stats {
+        totalAssignments activeAssignmentsCount feedbackCount score
+        totalCharges { amount }
+      }
+    }
+  }
+}
+"""
+BUYER_QUERIES = (BUYER_QUERY, BUYER_QUERY.replace("company { contractDate }", ""))
+
+
+NO_SCOPE = " (no scope)"
+
+
+def explain(error: str) -> str:
+    """An API error in plain words."""
+    if error.endswith(NO_SCOPE):
+        return "Your Upwork API key is not allowed to read this."
+    if "Validation error" in error:
+        return "Upwork's API does not offer this any more."
+    return error
 
 
 def _post(
@@ -224,36 +272,90 @@ def _post(
         return {"data": {}, "error": "Upwork did not answer. Try again in a moment."}
     errors = payload.get("errors") or []
     message = "; ".join(str(e.get("message")) for e in errors)
+    if "permissions/scopes" in message:
+        message += NO_SCOPE
     return {"data": payload.get("data") or {}, "error": message}
 
 
 def _search_node(
     access_token: str, tenant_id: Optional[str], job_id: str, title: str
-) -> Optional[Dict[str, Any]]:
-    """The same post in search results, or None when search does not list it."""
+) -> Dict[str, Any]:
+    """The same post in search results: {"node": {...} or None, "error": str}."""
     # Only words: quotes and operators in a title would change the search.
-    phrase = " ".join(re.findall(r"\w+", title))
-    if not phrase:
-        return None
-    result = _post(
-        access_token,
-        tenant_id,
-        JOB_SEARCH_QUERY,
-        {
-            "filter": {
-                "searchExpression_eq": f'"{phrase}"',
-                "pagination_eq": {"first": 50},
+    words = re.findall(r"\w+", title)
+    if not words:
+        return {"node": None, "error": ""}
+    rare = sorted({w for w in words if len(w) > 3}, key=len, reverse=True)[:4]
+    filters = [{"searchExpression_eq": '"' + " ".join(words) + '"'}]
+    if rare:
+        # Punctuation can break the exact phrase; try the telling words instead.
+        filters.append({"searchExpression_eq": " AND ".join(rare)})
+        filters.append({"titleExpression_eq": " AND ".join(rare)})
+    error = ""
+    for search in filters:
+        result = _post(
+            access_token,
+            tenant_id,
+            JOB_SEARCH_QUERY,
+            {
+                "filter": {**search, "pagination_eq": {"first": 50}},
+                "sort": [{"field": "RECENCY"}],
             },
-            "sort": [{"field": "RECENCY"}],
-        },
-    )
-    conn = result["data"].get("marketplaceJobPostingsSearch") or {}
-    for edge in conn.get("edges") or []:
-        node = (edge or {}).get("node") or {}
-        cipher = str(node.get("ciphertext") or "").lstrip("~")
-        if str(node.get("id")) == job_id or cipher == f"02{job_id}":
-            return node
-    return None
+        )
+        conn = result["data"].get("marketplaceJobPostingsSearch") or {}
+        error = error or ("" if conn else result["error"])
+        for edge in conn.get("edges") or []:
+            node = (edge or {}).get("node") or {}
+            cipher = str(node.get("ciphertext") or "").lstrip("~")
+            if str(node.get("id")) == job_id or cipher == f"02{job_id}":
+                return {"node": node, "error": ""}
+    return {"node": None, "error": error or "Upwork's search does not list this post"}
+
+
+def _fetch_history(access_token, tenant_id, job_id):
+    """The client's past contracts, without the fields the API refuses."""
+    fields = dict(HISTORY_FIELDS)
+    result = {"found": None, "error": ""}
+    ids = [job_id, f"~02{job_id}"]  # the docs do not say which form it takes
+    for _ in range(5):
+        query = (
+            "query ClientHistory($id: ID!) { clientsWorkHistory(jobId: $id) { "
+            + " ".join(fields.values())
+            + " } }"
+        )
+        result = _post(access_token, tenant_id, query, {"id": ids[0]})
+        found = result["data"].get("clientsWorkHistory")
+        if found is not None:
+            return {"found": found, "error": ""}
+        refused = {
+            name
+            for path in re.findall(r"@\[clientsWorkHistory/([\w/]+)\]", result["error"])
+            + re.findall(r"BuyerWorkHistoryItem\.(\w+)", result["error"])
+            for name in [path.split("/")[0]]
+            if name in fields
+        }
+        if len(refused) == len(fields):
+            break
+        if not refused:
+            if len(ids) == 1:
+                break
+            ids.pop(0)
+        for name in refused:
+            del fields[name]
+    return {"found": None, "error": result["error"] or "Upwork returned nothing"}
+
+
+def _by_either_id(access_token, tenant_id, queries, field, job_id):
+    """The docs do not say which form of the id these queries take."""
+    error = ""
+    for query in queries:
+        for value in (job_id, f"~02{job_id}"):
+            result = _post(access_token, tenant_id, query, {"id": value})
+            found = result["data"].get(field)
+            if found and any(found.values()):
+                return {"found": found, "error": ""}
+            error = error or result["error"]
+    return {"found": None, "error": error or "Upwork returned nothing"}
 
 
 def fetch_job(
@@ -273,19 +375,62 @@ def fetch_job(
             "Upwork did not return this job post"
             + (f": {error}" if error else ". It may be private or removed.")
         )
-    node = _search_node(access_token, tenant_id, job_id, posting["content"]["title"])
-    return normalize_posting(job_id, posting, node)
+    title = posting["content"]["title"]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        search = pool.submit(_search_node, access_token, tenant_id, job_id, title)
+        past = pool.submit(
+            _fetch_history,
+            access_token,
+            tenant_id,
+            job_id,
+        )
+        totals = pool.submit(
+            _by_either_id,
+            access_token,
+            tenant_id,
+            BUYER_QUERIES,
+            "jobPubDetails",
+            job_id,
+        )
+    listed, past, totals = search.result(), past.result(), totals.result()
+    job = normalize_posting(
+        job_id, posting, listed["node"], past["found"], totals["found"]
+    )
+    job["sources"] = [
+        {"label": "Applicants and client totals", "error": explain(listed["error"])},
+        {
+            "label": "Client's past hires",
+            "error": explain(past["error"]),
+            "raw": past["error"],
+        },
+        {"label": "Client's average rate", "error": explain(totals["error"])},
+    ]
+    return job
 
 
 def fetch_profile(access_token: str, tenant_id: Optional[str]) -> Dict[str, Any]:
     """The freelancer's own skills, rate and standing. Missing parts are None."""
     with ThreadPoolExecutor(max_workers=len(PROFILE_QUERIES)) as pool:
         results = list(
-            pool.map(lambda q: _post(access_token, tenant_id, q), PROFILE_QUERIES)
+            pool.map(
+                lambda q: _post(access_token, tenant_id, q), PROFILE_QUERIES.values()
+            )
         )
     merged: Dict[str, Any] = {}
-    for r in results:
-        merged.update((r["data"].get("user") or {}).get("freelancerProfile") or {})
+    sources = []
+    for label, r in zip(PROFILE_QUERIES, results):
+        part = (r["data"].get("user") or {}).get("freelancerProfile") or {}
+        merged.update({k: v for k, v in part.items() if v})
+        sources.append(
+            {
+                "label": label,
+                "error": (
+                    ""
+                    if any(part.values())
+                    else explain(r["error"]) or "Upwork returned nothing"
+                ),
+            }
+        )
 
     agg = merged.get("aggregates") or {}
     jss = agg.get("jobSuccessScore")
@@ -302,7 +447,7 @@ def fetch_profile(access_token: str, tenant_id: Optional[str]) -> Dict[str, Any]
         "jss": jss,
         "hours": agg.get("totalHours"),
         "country": country.get("name"),
-        "country_keys": [str(v).strip().lower() for v in country.values() if v],
+        "sources": sources,
     }
 
 
@@ -317,13 +462,24 @@ def _labels(nodes) -> List[str]:
 
 
 def normalize_posting(
-    job_id: str, posting: Dict[str, Any], node: Optional[Dict[str, Any]]
+    job_id: str,
+    posting: Dict[str, Any],
+    node: Optional[Dict[str, Any]],
+    history: Optional[List[Dict[str, Any]]] = None,
+    details: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Merge the post with its search result, in the shape market.py uses.
+    """Merge everything known about the post, in the shape market.py uses.
 
-    Without a search result, `applicants`, `published_at` and the client's
-    history are None: unknown, not zero.
+    Numbers that no source gave are None: unknown, not zero.
     """
+    buyer = (details or {}).get("buyer") or {}
+    stats = buyer.get("stats") or {}
+    totals = {
+        "client_spent": (stats.get("totalCharges") or {}).get("amount"),
+        "client_hires": stats.get("totalAssignments"),
+        "client_posted": (buyer.get("jobs") or {}).get("postedCount"),
+        "client_rating": stats.get("score"),
+    }
     terms = posting.get("contractTerms") or {}
     fixed = terms.get("fixedPriceContractTerms") or {}
     hourly = terms.get("hourlyContractTerms") or {}
@@ -368,16 +524,23 @@ def normalize_posting(
         "invites_sent": act.get("invitesSent"),
         "interviews": act.get("totalInvitedToInterview"),
         "hired": act.get("totalHired"),
+        "offers": listed.get("offers"),
+        "invites_unanswered": listed.get("invites_unanswered"),
+        "client_since": _datetime((buyer.get("company") or {}).get("contractDate")),
         "client_last_active": _datetime(act.get("lastClientActivity")),
         "applicants": listed.get("applicants"),
         "published_at": listed.get("published_at"),
-        "client_spent": listed.get("client_spent"),
-        "client_hires": listed.get("client_hires"),
-        "client_posted": listed.get("client_posted"),
-        "client_rating": listed.get("client_rating"),
+        "client_spent": listed.get("client_spent", totals["client_spent"]),
+        "client_hires": listed.get("client_hires", totals["client_hires"]),
+        "client_posted": listed.get("client_posted", totals["client_posted"]),
+        "client_rating": listed.get("client_rating", totals["client_rating"]),
         "client_verified": listed.get("client_verified") if node else verified,
-        "client_country": (company.get("country") or {}).get("name")
-        or listed.get("client_country"),
+        "client_country": _country(
+            (company.get("country") or {}).get("name") or listed.get("client_country")
+        ),
+        "client_avg_hourly": (buyer.get("avgHourlyJobsRate") or {}).get("amount"),
+        "client_active": stats.get("activeAssignmentsCount"),
+        "history": normalize_history(history),
         "questions": [
             q["question"]
             for q in (select.get("proposalRequirement") or {}).get("screeningQuestions")
@@ -398,10 +561,6 @@ def _clamp(value: float) -> float:
     return min(max(value, 0.0), 1.0)
 
 
-def _usd(value: float) -> str:
-    return f"${value:,.0f}" if value >= 100 or value == int(value) else f"${value:,.2f}"
-
-
 def _factor(
     key: str, label: str, score: Optional[float], detail: str
 ) -> Dict[str, Any]:
@@ -409,7 +568,6 @@ def _factor(
     return {
         "key": key,
         "label": label,
-        "weight": WEIGHTS[key],
         "score": pct,
         "tone": (
             "unknown"
@@ -455,85 +613,82 @@ def _skills_factor(job, profile, skills):
     )
 
 
-def _pay_factor(job, rate):
+def _pay_factor(job, rate, hours=None):
+    """Pay against the freelancer's rate, using the hours the post states."""
     label = "Pay"
     if not rate:
         return _factor("pay", label, None, "Your rate is unknown. Enter one above.")
-    if job["type"] == "FIXED":
-        amount = job["fixed_amount"]
-        if not amount:
-            return _factor("pay", label, None, "The post states no budget.")
-        hours = amount / rate
+    amount, top = job["fixed_amount"], job["hourly_max"]
+    if job["type"] == "FIXED" and amount and hours:
+        low, high = amount / hours["high"], amount / hours["low"]
+        span = f"{hours['low']:g}" + (
+            f" to {hours['high']:g}" if hours["high"] > hours["low"] else ""
+        )
+        each = usd(low) + (f" to {usd(high)}" if high > low else "")
+        share = (low + high) / 2 / rate
+        return {
+            **_factor(
+                "pay",
+                label,
+                (share - 0.5) / 0.5,
+                f"{usd(amount)} for the {span} hours the post states is {each}/hr. "
+                f"Your rate is {usd(rate)}/hr.",
+            ),
+            "share": share,
+        }
+    if job["type"] == "FIXED" and amount:
+        covered = amount / rate
         # A day of work is worth a proposal; a full week is ideal.
-        score = 0.7 * _clamp(hours / FIXED_FIT_HOURS) + 0.3 * _clamp(hours / 40)
+        score = 0.7 * _clamp(covered / FIXED_FIT_HOURS) + 0.3 * _clamp(covered / 40)
         return _factor(
             "pay",
             label,
             score,
-            f"{_usd(amount)} pays for about {hours:.0f} hours at {_usd(rate)}/hr. "
+            f"{usd(amount)} pays for about {covered:.1f} hours at {usd(rate)}/hr. "
             "Check that the work fits in that time.",
         )
-    top = job["hourly_max"]
-    if top:
-        return _factor(
-            "pay",
-            label,
-            (top / rate - 0.5) / 0.5,
-            f"The budget goes up to {_usd(top)}/hr; your rate is {_usd(rate)}/hr.",
-        )
-    if job["bid_avg"]:
-        return _factor(
-            "pay",
-            label,
-            (job["bid_avg"] / rate - 0.5) / 0.5,
-            f"No budget stated. Others bid {_usd(job['bid_avg'])}/hr on average; "
-            f"your rate is {_usd(rate)}/hr.",
-        )
-    return _factor("pay", label, None, "The post states no budget.")
-
-
-def _client_factor(job):
-    label = "Client"
-    if job["client_hires"] is None:
-        return _factor(
-            "client",
-            label,
-            None,
-            "The client's history is not available for this post.",
-        )
-    parts = [
-        (
-            "Payment verified"
-            if job["client_verified"]
-            else "Payment method not verified"
-        ),
-        f"{_usd(job['client_spent'])} spent",
-        f"{job['client_hires']} hires from {job['client_posted']} posts",
-    ]
-    if job["client_rating"]:
-        parts.append(f"rated {job['client_rating']:.1f}")
-    return _factor("client", label, client_quality(job), ", ".join(parts) + ".")
-
-
-def _competition_factor(job):
-    label = "Competition"
-    if job["applicants"] is None:
-        return _factor(
-            "competition", label, None, "The number of applicants is not available."
-        )
-    interviews, invites = job["interviews"] or 0, job["invites_sent"] or 0
-    # Same curve as the heat meter: 10 applicants halve your odds.
-    score = 1.0 / (1.0 + job["applicants"] / 10.0 + interviews / 4.0)
-    if invites >= 20:
-        score *= 0.8
-    # Even a good post has some rivals, so stretch the curve a little.
-    return _factor(
-        "competition",
-        label,
-        score * 1.3,
-        f"{job['applicants']} applicants, {interviews} interviewing, "
-        f"{invites} invites sent.",
+    offer = top or (job["bid_avg"] if job["type"] == "HOURLY" else None)
+    if not offer:
+        return _factor("pay", label, None, "The post states no budget.")
+    share = offer / rate
+    detail = (
+        f"The budget goes up to {usd(top)}/hr; your rate is {usd(rate)}/hr."
+        if top
+        else f"No budget stated. Others bid {usd(offer)}/hr on average; "
+        f"your rate is {usd(rate)}/hr."
     )
+    return {**_factor("pay", label, (share - 0.5) / 0.5, detail), "share": share}
+
+
+def _client_factor(job, client):
+    if client["score"] is None:
+        detail = "The client's record is not available for this post."
+    elif not job["client_hires"]:
+        detail = "New client with no hires yet."
+    else:
+        detail = (
+            f"{usd(job['client_spent'] or 0)} spent on {job['client_hires']} hires"
+            + (f", rated {job['client_rating']:.1f}" if job["client_rating"] else "")
+            + "."
+        )
+    return _factor("client", "Client", client["score"], detail)
+
+
+def _post_factor(read):
+    bad, good = read["bad"], read["good"]
+    detail = ". ".join((bad or good)[:2]) or "Nothing stands out in the text"
+    return _factor("post", "Job post", read["score"], detail + ".")
+
+
+def _record_factor(record):
+    label = "Your track record"
+    if not record:
+        return _factor("record", label, None, "No past proposals to compare with yet.")
+    return _factor("record", label, record["score"], record["text"])
+
+
+def _competition_factor(activity):
+    return _factor("competition", "Competition", activity["score"], activity["detail"])
 
 
 def _timing_factor(job, now):
@@ -592,18 +747,39 @@ def check_requirements(
 
     countries = [c for c in loc.get("countries") or [] if c]
     if countries:
-        mine = profile.get("country_keys") or []
+        # Compared by name: the API mixes names with two and three-letter codes.
+        mine = _country(profile.get("country")).lower()
+        known = bool(profile.get("country"))
         rows.append(
             {
                 "label": "Location: " + ", ".join(countries[:6]),
                 "mine": f"You: {profile.get('country') or 'not known'}",
                 "met": (
-                    any(c.strip().lower() in mine for c in countries) if mine else None
+                    any(_country(c).lower() == mine for c in countries)
+                    if known
+                    else None
                 ),
                 # Only "local" posts shut other countries out.
                 "hard": bool(loc.get("localMarket") or loc.get("localCheckRequired")),
             }
         )
+    else:
+        # Many posts give the location only in their text.
+        worded = asked_countries(job["title"], job.get("description") or "")
+        if worded:
+            mine = _country(profile.get("country")).lower()
+            rows.append(
+                {
+                    "label": "The post asks for someone in " + ", ".join(worded[:6]),
+                    "mine": f"You: {profile.get('country') or 'not known'}",
+                    "met": (
+                        any(c.lower() == mine for c in worded)
+                        if profile.get("country")
+                        else None
+                    ),
+                    "hard": True,
+                }
+            )
     if q.get("englishProficiency") in ENGLISH_LEVELS:
         rows.append(
             {
@@ -654,17 +830,6 @@ def _requirements_factor(rows):
     )
 
 
-def _scam_check(job: Dict[str, Any], rate: Optional[float]) -> List[Dict[str, str]]:
-    known = dict(job)
-    if job["client_hires"] is None:
-        # No history available: use neutral values so that only the text (and
-        # the payment check, if we have it) can raise a flag.
-        known.update(client_spent=1.0, client_hires=1, client_posted=1)
-    if job["client_verified"] is None:
-        known["client_verified"] = True
-    return scam_flags(known, rate or 0.0)
-
-
 def suggest_bid(job: Dict[str, Any], rate: Optional[float]) -> Optional[Dict[str, str]]:
     if not rate:
         return None
@@ -672,23 +837,23 @@ def suggest_bid(job: Dict[str, Any], rate: Optional[float]) -> Optional[Dict[str
         if not job["fixed_amount"]:
             return None
         return {
-            "amount": _usd(job["fixed_amount"]),
+            "amount": usd(job["fixed_amount"]),
             "why": f"The full budget, if the work takes under "
-            f"{job['fixed_amount'] / rate:.0f} hours. Otherwise bid your hours × {_usd(rate)}.",
+            f"{job['fixed_amount'] / rate:.0f} hours. Otherwise bid your hours × {usd(rate)}.",
         }
     lo, hi = job["hourly_min"], job["hourly_max"]
     if hi and rate > hi:
         return {
-            "amount": f"{_usd(hi)}/hr",
-            "why": f"The top of the budget, which is below your {_usd(rate)}/hr.",
+            "amount": f"{usd(hi)}/hr",
+            "why": f"The top of the budget, which is below your {usd(rate)}/hr.",
         }
     if lo and rate < lo:
         return {
-            "amount": f"{_usd(lo)}/hr",
-            "why": f"The budget starts above your {_usd(rate)}/hr, so there is no need to go lower.",
+            "amount": f"{usd(lo)}/hr",
+            "why": f"The budget starts above your {usd(rate)}/hr, so there is no need to go lower.",
         }
     return {
-        "amount": f"{_usd(rate)}/hr",
+        "amount": f"{usd(rate)}/hr",
         "why": "Your rate"
         + (" is within the budget." if hi else "; no budget is stated."),
     }
@@ -702,28 +867,45 @@ def assess(
     now: datetime,
     connect_price: float,
     already_applied: bool = False,
+    market: Optional[Dict[str, Any]] = None,
+    record: Optional[Dict[str, Any]] = None,
+    answers: Optional[List[Dict[str, Any]]] = None,
+    weights: Optional[Dict[str, float]] = None,
+    marked_scam: bool = False,
 ) -> Dict[str, Any]:
-    """The verdict on one job, with the factors and facts behind it."""
+    """One verdict that weighs everything known about the job.
+
+    The factors give a weighted score. The scam probability then scales it
+    down, so a doubtful post needs to be better in every other way.
+    """
+    weights = weights or DEFAULT_WEIGHTS
     skills = match_skills(job["skills"], profile.get("skills") or [])
     requirements = check_requirements(job, profile)
-    flags = _scam_check(job, rate)
-    risk = scam_risk(flags)
+    read = read_post(job)
+    client = client_insight(job, market, now)
+    activity = read_activity(job, profile, rate)
+    usual = (market or {}).get("hourly_median") or rate
+    signs = find_signs(job, usual, now)
+    scam = estimate(signs, market, answers)
 
+    pay = _pay_factor(job, rate, read["hours"])
     factors = [
         _skills_factor(job, profile, skills),
-        _pay_factor(job, rate),
-        _client_factor(job),
-        _competition_factor(job),
+        pay,
+        _client_factor(job, client),
+        _post_factor(read),
+        _competition_factor(activity),
+        _record_factor(record),
         _requirements_factor(requirements),
         _timing_factor(job, now),
     ]
+    for f in factors:
+        f["weight"] = weights[f["key"]]
     known = [f for f in factors if f["score"] is not None]
-    coverage = sum(f["weight"] for f in known)
-    score = (
-        int(round(sum(f["score"] * f["weight"] for f in known) / coverage))
-        if coverage
-        else None
-    )
+    covered = sum(f["weight"] for f in known)
+    coverage = int(round(covered))
+    base = sum(f["score"] * f["weight"] for f in known) / covered
+    score = int(round(base * (1 - scam["pct"] / 100)))
 
     blockers = []
     if already_applied:
@@ -732,14 +914,25 @@ def assess(
         blockers.append("The job is closed.")
     elif (job["hired"] or 0) >= job["to_hire"]:
         blockers.append("The client has already hired for this job.")
-    if any(r.get("hard") and r["met"] is False for r in requirements):
-        blockers.append("Only freelancers in the listed locations can apply.")
-    if risk == "high":
-        blockers.append("It shows strong scam warning signs.")
+    for r in requirements:
+        if r.get("hard") and r["met"] is False:
+            blockers.append(f"You are not in the right place. {r['label']}.")
+    if marked_scam:
+        blockers.append("You marked this job as a scam.")
+    elif scam["level"] == "high":
+        blockers.append(f"There is about a {scam['pct']}% chance that this is a scam.")
+    if pay.get("share") is not None and pay["share"] < MIN_PAY_SHARE:
+        blockers.append(f"It pays far below your rate. {pay['detail']}")
 
-    cautions = []
-    if risk == "medium":
-        cautions.append("It has some scam warning signs.")
+    cautions = list(activity["cautions"])
+    if scam["level"] == "medium":
+        cautions.append(f"There is about a {scam['pct']}% chance that this is a scam.")
+    amount = job["fixed_amount"]
+    if amount and rate and amount < MIN_FIXED_HOURS * rate:
+        cautions.append(
+            f"The whole budget, {usd(amount)}, is under {MIN_FIXED_HOURS} hours "
+            "at your rate."
+        )
     if profile.get("skills") and len(job["skills"]) >= 3 and not skills["matched"]:
         cautions.append("None of its skills are on your profile.")
 
@@ -765,27 +958,29 @@ def assess(
             "skip": "Skip",
             "unknown": "Not enough data",
         }[verdict],
-        "reason": " ".join(blockers or cautions) or _reason(known),
+        "reason": " ".join(blockers or cautions),
         "blocked": bool(blockers),
-        "score": score,
+        "score": None if verdict == "unknown" else score,
         "coverage": coverage,
         "factors": factors,
+        **_sides(known),
+        "read": read,
+        "client": client,
+        "activity": activity,
+        "scam": scam,
+        "signs": signs,
         "skills": skills,
         "requirements": requirements,
-        "flags": flags,
         "bid": suggest_bid(job, rate),
         "bid_fit": bid_fit(job, rate),
         "connects": connects,
     }
 
 
-def _reason(known: List[Dict[str, Any]]) -> str:
-    """Name the factors that help most and hurt most."""
-    good = [f["label"].lower() for f in known if f["tone"] == "good"]
-    bad = [f["label"].lower() for f in known if f["tone"] == "bad"]
-    parts = []
-    if good:
-        parts.append("In your favour: " + ", ".join(good) + ".")
-    if bad:
-        parts.append("Against you: " + ", ".join(bad) + ".")
-    return " ".join(parts) or "Nothing stands out either way."
+def _sides(known: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    """The factors that moved the score most, for and against applying."""
+    moved = sorted(known, key=lambda f: -f["weight"] * abs(f["score"] - 50))
+    return {
+        "pros": [f for f in moved if f["score"] >= 65][:3],
+        "cons": [f for f in moved if f["score"] < 45][:3],
+    }

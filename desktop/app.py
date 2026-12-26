@@ -100,6 +100,7 @@ def main() -> int:
                 MenuAction("Back", lambda: window.evaluate_js("history.back()")),
                 MenuAction("Reload", lambda: window.evaluate_js("location.reload()")),
                 MenuSeparator(),
+                MenuAction("Should I Apply?", go("/market/feasibility/")),
                 MenuAction("Market Insight", go("/market/insight/")),
                 MenuAction("My Proposals", go("/proposals/")),
                 MenuSeparator(),

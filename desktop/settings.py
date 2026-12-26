@@ -33,3 +33,6 @@ TEMPLATES[0]["DIRS"] = [
 # Nothing sits in front of the app, so forwarded headers are never genuine.
 SECURE_PROXY_SSL_HEADER = None
 USE_X_FORWARDED_HOST = False
+
+# The app window has no browser buttons, so pages show their own.
+DESKTOP_APP = True

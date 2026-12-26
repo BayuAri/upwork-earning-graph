@@ -97,9 +97,9 @@
         <div class="col-lg-5 mb-3">
           <h6 class="text-muted">How proposals ended</h6>
           <div class="stack mb-2">{% for x in o.outcomes %}{% if x.count %}<span class="seg-{{ x.key }}" style="width: {{ x.pct }}%" title="{{ x.label }}: {{ x.count }}"></span>{% endif %}{% endfor %}</div>
-          <table class="table table-sm data-table mb-3">
+          <div class="table-responsive"><table class="table table-sm data-table mb-3">
             <tbody>{% for x in o.outcomes %}<tr><td><span class="legend-dot seg-{{ x.key }}"></span>{{ x.label }}</td><td class="num">{{ x.count|intcomma }}</td><td class="num">{{ x.pct|default:0 }}%</td></tr>{% endfor %}</tbody>
-          </table>
+          </table></div>
           <h6 class="text-muted">Where they stopped</h6>
           <div class="d-flex justify-content-around funnel mb-2">
             <div class="step"><div class="value">{{ r.sent|intcomma }}</div><div class="small text-muted">Sent</div></div>
@@ -119,10 +119,10 @@
         <div class="col-lg-7 mb-3">
           <h6 class="text-muted">Sent and hired per {{ summary.trend.unit }}</h6>
           <div id="proposals_trend" style="height: 230px"></div>
-          <table class="table table-sm data-table mt-2 mb-2">
+          <div class="table-responsive"><table class="table table-sm data-table mt-2 mb-2">
             <thead><tr><th>Contract</th><th class="num">Sent</th><th class="num">Hired</th><th class="num">Win rate</th><th class="num">Median bid</th></tr></thead>
             <tbody>{% for t in o.by_type %}<tr><td>{{ t.label }}</td><td class="num">{{ t.sent|intcomma }}</td><td class="num">{{ t.won }}</td><td class="num">{{ t.win_rate|default:0 }}%</td><td class="num">{% if t.median_bid %}${{ t.median_bid|floatformat:2|intcomma }}{% else %}–{% endif %}</td></tr>{% endfor %}</tbody>
-          </table>
+          </table></div>
           {% if o.interviews_known %}<p class="small mb-0">
             <span class="text-muted">People the client interviewed (median):</span>
             jobs you won <strong>{% if o.interviews_won is not None %}{{ o.interviews_won|floatformat:"-1" }}{% else %}–{% endif %}</strong>,
@@ -144,7 +144,7 @@
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
         <h5>Bid position and who got hired</h5>
         <p class="small text-muted mb-2">Hourly jobs in this range where Upwork shows the average bid ({{ p.count }}). Upwork gives these numbers only while a proposal is active, so older and archived proposals are missing.</p>
-        <table class="table table-sm data-table mb-0">
+        <div class="table-responsive"><table class="table table-sm data-table mb-0">
           <thead><tr><th>Your bid</th><th class="num">Jobs</th><th class="num">You hired</th><th class="num">Other hired</th><th class="txt">You got the hire</th></tr></thead>
           <tbody>
           {% for b in summary.buckets %}
@@ -157,7 +157,7 @@
             </tr>
           {% endfor %}
           </tbody>
-        </table>
+        </table></div>
         {% if p.median_interviewed_bid %}
         <p class="small mt-2 mb-0">Median bid of people the clients interviewed: <strong>${{ p.median_interviewed_bid|floatformat:2 }}/hr</strong>; your median bid on those jobs was {{ p.median_ratio_interviewed|floatformat:1 }}× that ({{ p.interviewed_count }} jobs).</p>
         {% endif %}
@@ -179,7 +179,7 @@
       {% endif %}
       <p class="small text-muted">"Avg bid" and "Interviewed" are the job's average bid across all applicants and the average bid of those invited to interview. Colours: green up to 1.2× the average, amber up to 2×, red above.</p>
       <div class="table-responsive">
-      <table class="table table-sm table-hover data-table">
+      <div class="table-responsive"><table class="table table-sm table-hover data-table">
         <thead><tr>
           <th>Job post</th><th class="txt">Applied</th><th class="num">Your bid</th><th class="num">Avg bid</th>
           <th class="num">Interviewed</th><th class="num">vs avg</th><th class="num">Interviews</th><th class="num">Hires</th>
@@ -207,14 +207,14 @@
         {% endfor %}
           <tr id="outcome-none" class="d-none"><td colspan="10" class="text-muted">No proposals with this outcome in this range.</td></tr>
         </tbody>
-      </table>
+      </table></div>
       </div>
     </div></div>
 
     <div class="row">
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
         <h5>By year <small class="text-muted">(whole history)</small></h5>
-        <table class="table table-sm data-table mb-0">
+        <div class="table-responsive"><table class="table table-sm data-table mb-0">
           <thead><tr><th>Year</th><th class="num">Sent</th><th class="num">Hired</th><th class="num">Win rate</th><th class="num">Other hired</th><th class="num">No hire</th><th class="num">Median hourly bid</th></tr></thead>
           <tbody>
           {% for y in summary.years reversed %}
@@ -225,16 +225,16 @@
             </tr>
           {% endfor %}
           </tbody>
-        </table>
+        </table></div>
       </div></div></div>
       <div class="col-lg-6 mb-3"><div class="card h-100"><div class="card-body">
         <h5>Why proposals were closed <small class="text-muted">({{ rng.label|lower }})</small></h5>
-        <table class="table table-sm data-table mb-0">
+        <div class="table-responsive"><table class="table table-sm data-table mb-0">
           <thead><tr><th>Reason</th><th class="num">Proposals</th></tr></thead>
           <tbody>
           {% for reason, n in summary.reasons %}<tr><td>{{ reason }}</td><td class="num">{{ n }}</td></tr>{% empty %}<tr><td colspan="2" class="text-muted">None given.</td></tr>{% endfor %}
           </tbody>
-        </table>
+        </table></div>
         <p class="small text-muted mt-2 mb-0">"Outcome" is worked out from the job: if it hired someone and it wasn't you, it shows "Someone else was hired".</p>
       </div></div></div>
     </div>

@@ -18,8 +18,25 @@
   .factor-table td { vertical-align: top; }
   .factor-table .score { width: 1%; text-align: right; font-variant-numeric: tabular-nums; }
   .skill { font-weight: 500; white-space: normal; }
+  .points { list-style: none; padding-left: 0; margin-bottom: 0; }
+  .points li { padding-left: 1.5rem; position: relative; margin-bottom: .25rem; }
+  .points .fa { position: absolute; left: 0; top: .3rem; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .75rem 1rem; margin-bottom: 1rem; }
+  .facts dt { font-weight: 400; font-size: 80%; color: #6c757d; }
+  .facts dd { margin: 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .history td, .history th { vertical-align: top; }
+  .job-text { overflow-wrap: anywhere; }
+  .job-text-short { max-height: 15rem; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+  .match { border-top: 1px solid #dee2e6; padding: .75rem 0; }
+  .match-verdict { width: 5.5rem; flex: none; font-variant-numeric: tabular-nums; }
+  .match-apply { color: #14a800; } .match-maybe { color: #9a6700; } .match-unknown { color: #6c757d; }
+  .history .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 </style>
 
+{% if url %}
+<a class="btn btn-sm btn-outline-secondary mb-3" id="back" href="{% url 'job_feasibility' %}{% if typed_rate %}?rate={{ typed_rate|floatformat:'-2u' }}{% endif %}"><i class="fa fa-arrow-left" aria-hidden="true"></i> Back to posts for your skills</a>
+{% endif %}
+{% if not desktop_app %}<button type="button" class="btn btn-sm btn-outline-secondary mb-3" data-page-refresh><i class="fa fa-refresh" aria-hidden="true"></i> Refresh</button>{% endif %}
 <h3>Should I Apply?</h3>
 <form method="get" class="mb-3" id="feasibility-form">
   <div class="form-row align-items-end">
@@ -40,50 +57,124 @@
   {% if error %}<p class="text-danger mb-0" id="job-url-error" role="alert">{{ error }}</p>{% endif %}
 </form>
 
+<div id="result">
 {% if result %}
 <div class="card verdict verdict-{{ result.verdict }} mb-3"><div class="card-body">
   <div class="d-flex justify-content-between align-items-start">
-    <div>
-      <div class="verdict-label">{{ result.verdict_label }}</div>
-      <p class="mb-0">{{ result.reason }}</p>
-    </div>
-    {% if result.score is not None and not result.blocked %}
-    <div class="verdict-score text-right ml-3"><span class="h4">{{ result.score }}</span><span class="text-muted">/100</span></div>
-    {% endif %}
+    <div class="verdict-label">{{ result.verdict_label }}</div>
+    {% if result.score is not None and not result.blocked %}<div class="verdict-score text-right ml-3"><span class="h4">{{ result.score }}</span><span class="text-muted">/100</span></div>{% endif %}
   </div>
-  {% if result.coverage < 100 and not result.blocked %}
-  <p class="small text-muted mt-2 mb-0">
-    Based on {{ result.coverage }}% of the score; the rest is unknown.
-    {% if not job.listed %}Upwork's search does not list this post, so applicants and client history are missing.{% endif %}
-  </p>
+  {% if result.reason %}<p class="mb-2">{{ result.reason }}</p>{% endif %}
+  <ul class="points mt-2">
+    {% for f in result.cons %}<li><i class="fa fa-minus-circle text-danger" aria-hidden="true"></i><strong>{{ f.label }}:</strong> {{ f.detail }}</li>{% endfor %}
+    {% for f in result.pros %}<li><i class="fa fa-plus-circle text-success" aria-hidden="true"></i><strong>{{ f.label }}:</strong> {{ f.detail }}</li>{% endfor %}
+  </ul>
+  {% if result.coverage < 100 and not result.blocked %}<p class="small text-muted mt-2 mb-0">Based on {{ result.coverage }}% of the score; the rest is unknown.</p>{% endif %}
+  {% if still_learning %}<p class="small text-muted mt-2 mb-0" id="learning" role="status">Reading your past proposals and similar posts. This result will update.</p>{% endif %}
+</div></div>
+
+<div class="card mb-3" id="job"><div class="card-body">
+  <h5>{{ job.title }}</h5>
+  <dl class="facts">
+    <div><dt>Budget</dt><dd>{% if job.type == "FIXED" %}{% if job.fixed_amount %}${{ job.fixed_amount|floatformat:0|intcomma }} fixed{% else %}Fixed price{% endif %}{% elif job.hourly_max %}{% if job.hourly_min != job.hourly_max %}${{ job.hourly_min|floatformat:"-2" }}–{% endif %}${{ job.hourly_max|floatformat:"-2" }}/hr{% else %}Hourly{% endif %}</dd></div>
+    {% if job.experience and job.experience != "NOT_SPECIFIED" %}<div><dt>Level</dt><dd>{% if job.experience == "ENTRY_LEVEL" %}Entry{% else %}{{ job.experience|title }}{% endif %}</dd></div>{% endif %}
+    {% if job.duration_label %}<div><dt>Duration</dt><dd>{{ job.duration_label }}</dd></div>{% endif %}
+    {% if job.workload and job.workload != "Not sure" %}<div><dt>Workload</dt><dd>{{ job.workload }}</dd></div>{% endif %}
+    {% if job.published_at %}<div><dt>Posted</dt><dd>{{ job.published_at|date:"M j" }}</dd></div>{% endif %}
+    {% if job.to_hire > 1 %}<div><dt>Hiring</dt><dd>{{ job.to_hire }} people</dd></div>{% endif %}
+    {% if job.client_country and job.client_country != "Unknown" %}<div><dt>Client in</dt><dd>{{ job.client_country }}</dd></div>{% endif %}
+  </dl>
+  {% if job.description %}
+  <div id="job-text" class="job-text{% if job.description|length > 900 %} job-text-short{% endif %}">{{ job.description|linebreaks }}</div>
+  {% if job.description|length > 900 %}<button type="button" class="btn btn-sm btn-link pl-0" data-toggle-text aria-expanded="false" aria-controls="job-text">Show full description</button>{% endif %}
+  {% else %}<p class="text-muted">Upwork gave no description for this post.</p>{% endif %}
+  <div class="mt-2"><a class="btn btn-sm btn-outline-success" href="{{ job.url }}" target="_blank" rel="noopener">Open on Upwork <i class="fa fa-external-link" aria-hidden="true"></i></a></div>
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+  <h5>Client</h5>
+  <dl class="facts">{% for f in result.client.facts %}<div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>{% endfor %}</dl>
+  <ul class="points">
+  {% for p in result.client.points %}
+    <li><i class="fa {% if p.tone == 'good' %}fa-check text-success{% elif p.tone == 'info' %}fa-info-circle text-muted{% elif p.tone == 'warn' %}fa-exclamation-circle text-warning{% else %}fa-times text-danger{% endif %}" aria-hidden="true"></i>{{ p.text }}</li>
+  {% empty %}<li class="text-muted pl-0">Upwork gave no record for this client.</li>
+  {% endfor %}
+  </ul>
+  {% if result.client.history %}
+  <h6 class="mt-3">Past hires <span class="small text-muted">latest {{ result.client.history|length }} of {{ result.client.contracts }}</span></h6>
+  <div class="table-responsive"><table class="table table-sm history mb-0">
+    <thead><tr><th>Job</th>{% if result.client.shows_pay %}<th class="num">Paid</th>{% endif %}<th class="num">Rated freelancer</th><th class="num">Rated client</th></tr></thead>
+    <tbody>
+    {% for h in result.client.history %}
+      <tr>
+        <td>{{ h.title }}<div class="small text-muted">{% if h.start %}{{ h.start|date:"M Y" }}{% endif %}{% if h.active %} to now{% elif h.end %} to {{ h.end|date:"M Y" }}{% endif %}{% if h.type %} · {% if h.type == "FIXED" %}Fixed price{% else %}Hourly{% endif %}{% endif %}</div></td>
+        {% if result.client.shows_pay %}<td class="num">{% if h.paid is not None %}${{ h.paid|floatformat:0|intcomma }}{% elif h.rate %}${{ h.rate|floatformat:"-2" }}{% if h.type == "HOURLY" %}/hr{% endif %}{% else %}–{% endif %}{% if h.hours %}<div class="small text-muted">{{ h.hours|floatformat:0|intcomma }} hours</div>{% endif %}</td>{% endif %}
+        <td class="num">{{ h.gave|floatformat:1|default:"–" }}</td>
+        <td class="num">{{ h.got|floatformat:1|default:"–" }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% if not result.client.shows_pay %}<p class="small text-muted mt-2 mb-0">Upwork does not share what each past contract paid, only the averages above.</p>{% endif %}
   {% endif %}
 </div></div>
 
-<h5 class="mb-1"><a href="{{ job.url }}" target="_blank" rel="noopener">{{ job.title }}</a></h5>
-<p class="text-muted small">
-  {% if job.type == "FIXED" %}Fixed price{% if job.fixed_amount %}, ${{ job.fixed_amount|floatformat:0|intcomma }}{% endif %}
-  {% else %}Hourly{% if job.hourly_max %}, {% if job.hourly_min != job.hourly_max %}${{ job.hourly_min|floatformat:"-2" }}–{% endif %}${{ job.hourly_max|floatformat:"-2" }}/hr{% endif %}{% endif %}
-  {% if job.experience and job.experience != "NOT_SPECIFIED" %}· {% if job.experience == "ENTRY_LEVEL" %}Entry level{% else %}{{ job.experience|title }}{% endif %}{% endif %}
-  {% if job.duration_label %}· {{ job.duration_label }}{% endif %}
-  {% if job.workload %}· {{ job.workload }}{% endif %}
-  {% if job.client_country and job.client_country != "Unknown" %}· Client in {{ job.client_country }}{% endif %}
-</p>
-
-{% if result.flags %}
-<div class="card border-danger mb-3"><div class="card-body py-2">
-  <strong class="text-danger"><i class="fa fa-exclamation-triangle" aria-hidden="true"></i> Warning signs</strong>
-  <ul class="mb-1 pl-3">{% for f in result.flags %}<li>{{ f.reason }}</li>{% endfor %}</ul>
-  <div class="small text-muted">A warning sign is a reason to check, not proof of a scam.</div>
+<div class="card mb-3" id="activity"><div class="card-body">
+  <h5>Activity on this job</h5>
+  <dl class="facts">{% for f in result.activity.facts %}<div><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>{% endfor %}</dl>
+  <ul class="points">
+  {% for p in result.activity.points %}
+    <li><i class="fa {% if p.tone == 'good' %}fa-check text-success{% elif p.tone == 'info' %}fa-info-circle text-muted{% elif p.tone == 'warn' %}fa-exclamation-circle text-warning{% else %}fa-times text-danger{% endif %}" aria-hidden="true"></i>{{ p.text }}</li>
+  {% endfor %}
+  </ul>
+  <details class="mt-3"{% if not result.activity.pasted %} open{% endif %}>
+    <summary>{% if result.activity.pasted %}Paste a newer panel{% else %}Add what only the job page shows{% endif %}</summary>
+    <form method="post" action="{% url 'job_feasibility_activity' %}" class="mt-2">
+      {% csrf_token %}
+      <input type="hidden" name="url" value="{{ url }}">
+      {% if typed_rate %}<input type="hidden" name="rate" value="{{ typed_rate|floatformat:'-2u' }}">{% endif %}
+      <label for="panel" class="small text-muted">On the job page, select and copy from “Member since” down to “Last viewed by client”, then paste it here. It adds opened and shortlisted proposals, the median bid and the average applicant.</label>
+      <textarea class="form-control form-control-sm mb-2" id="panel" name="panel" rows="3" required></textarea>
+      <button type="submit" class="btn btn-sm btn-outline-secondary">Read activity</button>
+    </form>
+  </details>
 </div></div>
-{% endif %}
+
+<div class="card mb-3 {% if result.scam.level == 'high' %}border-danger{% elif result.scam.level == 'medium' %}border-warning{% endif %}"><div class="card-body">
+  <div class="d-flex justify-content-between align-items-baseline">
+    <h5>Scam risk</h5>
+    <span class="verdict-score"><span class="h5 {% if result.scam.level == 'high' %}text-danger{% endif %}">About {{ result.scam.pct }}%</span> <span class="text-muted">{{ result.scam.label }}</span></span>
+  </div>
+  <ul class="points">
+  {% for e in result.scam.evidence %}
+    <li><i class="fa {% if e.raises %}fa-arrow-up text-danger{% else %}fa-arrow-down text-success{% endif %}" aria-hidden="true"></i>{{ e.label }} <span class="small text-muted">{{ e.times|floatformat:"-1" }}× {% if e.raises %}more{% else %}less{% endif %} likely a scam</span></li>
+  {% empty %}<li class="text-muted pl-0">No warning signs found.</li>
+  {% endfor %}
+  </ul>
+  <p class="small text-muted mt-2 mb-0">An estimate from the signs above, not proof. {% if market %}Compared with {{ market.posts }} similar post{{ market.posts|pluralize }}{% if scam_answers %} and {{ scam_answers }} you marked as scams{% endif %}.{% endif %}</p>
+</div></div>
 
 <div class="card mb-3"><div class="card-body">
-  <h5>Why</h5>
+  <h5>Reading the post</h5>
+  <ul class="points">
+    {% for p in result.read.bad %}<li><i class="fa fa-times text-danger" aria-hidden="true"></i>{{ p }}</li>{% endfor %}
+    {% for p in result.read.good %}<li><i class="fa fa-check text-success" aria-hidden="true"></i>{{ p }}</li>{% endfor %}
+  </ul>
+  <p class="mb-0 mt-2">AI wording: <strong>{{ result.read.ai.label }}</strong>{% if result.read.ai.level and result.read.ai.examples %} <span class="text-muted">(“{{ result.read.ai.examples|join:"”, “" }}”)</span>{% endif %}
+    <span class="d-block small text-muted">Many genuine clients use AI to write, so this counts only when the post says little that is specific.</span></p>
+  {% if result.read.instructions %}
+  <p class="mb-1 mt-3"><strong>Do this in your proposal</strong></p>
+  <ul class="mb-0 pl-3">{% for i in result.read.instructions %}<li>{{ i }}</li>{% endfor %}</ul>
+  {% endif %}
+</div></div>
+
+<div class="card mb-3"><div class="card-body">
+  <h5>How it adds up</h5>
   <table class="table table-sm factor-table mb-0">
     <tbody>
     {% for f in result.factors %}
       <tr>
-        <td><strong>{{ f.label }}</strong> <span class="small text-muted">{{ f.weight }}% of score</span>
+        <td><strong>{{ f.label }}</strong> <span class="small text-muted">{{ f.weight|floatformat:"0" }}% of score</span>
           <div class="small">{{ f.detail }}</div>
           {% if f.score is not None %}<div class="meter mt-1 mb-1"><span class="meter-{{ f.tone }}" style="width: {{ f.score }}%"></span></div>{% endif %}
         </td>
@@ -92,6 +183,7 @@
     {% endfor %}
     </tbody>
   </table>
+  <p class="small text-muted mt-2 mb-0">The weighted total is then lowered by the scam risk ({{ result.scam.pct }}%).</p>
 </div></div>
 
 {% if result.bid or result.connects %}
@@ -146,14 +238,108 @@
 </div></div>
 {% endif %}
 
+<div class="card mb-3" id="teach"><div class="card-body">
+  <h5>Teach this page</h5>
+  <p class="mb-2">Was this job right for you? Your answers change how the next jobs are judged.</p>
+  <form method="post" action="{% url 'job_feasibility_answer' %}">
+    {% csrf_token %}
+    <input type="hidden" name="url" value="{{ url }}">
+    {% if typed_rate %}<input type="hidden" name="rate" value="{{ typed_rate|floatformat:'-2u' }}">{% endif %}
+    {% for key, label in answer_choices %}
+    <button type="submit" name="answer" value="{{ key }}" aria-pressed="{% if key == my_answer %}true{% else %}false{% endif %}"
+            class="btn btn-sm mb-1 {% if key == my_answer %}btn-secondary{% else %}btn-outline-secondary{% endif %}">{{ label }}</button>
+    {% endfor %}
+    {% if my_answer %}<button type="submit" name="answer" value="" class="btn btn-sm btn-link mb-1">Clear answer</button>{% endif %}
+  </form>
+  <p class="small text-muted mt-2 mb-0">
+    {{ answer_count }} answer{{ answer_count|pluralize }} so far.
+    {% if learned.used %}The weights above are fitted to {{ learned.used }} of them.{% else %}Weights start to change once {{ min_answers }} other jobs are answered, with both “Good for me” and “Not for me” among them.{% endif %}
+    {% if proposal_count is not None %}Also learning from your {{ proposal_count }} past proposals.{% endif %}
+  </p>
+</div></div>
+
+{% if asks_country %}
+<div class="card mb-3"><div class="card-body">
+  <h5><label class="mb-0" for="my-country">Your country</label></h5>
+  <p class="mb-2">Your API key cannot read it. Enter it to check jobs that are limited to some locations.</p>
+  <form method="post" action="{% url 'job_feasibility_country' %}" class="form-inline">
+    {% csrf_token %}
+    <input type="hidden" name="url" value="{{ url }}">
+    {% if typed_rate %}<input type="hidden" name="rate" value="{{ typed_rate|floatformat:'-2u' }}">{% endif %}
+    <input type="text" class="form-control form-control-sm mr-2" id="my-country" name="country" maxlength="60" value="{{ my_country }}" autocomplete="country-name">
+    <button type="submit" class="btn btn-sm btn-outline-secondary">Save country</button>
+  </form>
+</div></div>
+{% endif %}
+
+{% if missing %}
+<div class="card mb-3"><div class="card-body">
+  <h5>What Upwork did not give</h5>
+  <ul class="mb-0 pl-3 small">{% for m in missing %}<li><strong>{{ m.label }}:</strong> {{ m.error|truncatechars:200 }}</li>{% endfor %}</ul>
+</div></div>
+{% endif %}
+
 <p class="small text-muted">
-  65 or more is Apply, 45 to 64 is Maybe, less is Skip. A closed or filled job, a location you cannot meet, or strong scam signs
-  always mean Skip. The weights are judgement calls, not a prediction of getting hired.
-  {% if not proposals_checked %}Open <a href="{% url 'my_proposals' %}">My Proposals</a> first to also check whether you already applied.{% endif %}
+  65 or more is Apply, 45 to 64 is Maybe, less is Skip. A closed or filled job, pay under 30% of your rate, a location you cannot meet,
+  or a scam risk of 50% or more always means Skip. This is a guide, not a prediction of getting hired.
 </p>
-{% else %}{% if not error %}
-<p class="text-muted">
-  Paste the link of a job post to compare it with your skills, your rate, the client's record and the competition.
-</p>
-{% endif %}{% endif %}
+{% else %}
+<div id="matches" aria-live="polite">
+  <h4>Posts for your skills, last 7 days</h4>
+  <p class="text-muted" role="status"><span class="spinner-border spinner-border-sm mr-1" aria-hidden="true"></span> Searching Upwork for each skill on your profile. The first time can take a minute.</p>
+</div>
+{% endif %}
+</div>
+{% endblock %}
+
+{% block js_extra %}
+<script>
+  // On the document, because the result is swapped once learning finishes.
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest('[data-toggle-text]');
+    if (!button) return;
+    var short = document.getElementById('job-text').classList.toggle('job-text-short');
+    button.setAttribute('aria-expanded', String(!short));
+    button.textContent = short ? 'Show full description' : 'Show less';
+  });
+</script>
+{% if not result %}
+<script>
+  (function () {
+    var box = document.getElementById('matches');
+    function fail() {
+      box.querySelector('[role=status]').textContent = 'The posts could not be loaded. Reload the page to try again.';
+    }
+    fetch('{% url "job_matches" %}?{% if typed_rate %}rate={{ typed_rate|floatformat:"-2u" }}&{% endif %}{% if fresh %}refresh=1{% endif %}')
+      .then(function (r) { if (!r.ok) throw r; return r.text(); })
+      .then(function (html) { box.innerHTML = html; })
+      .catch(fail);
+  })();
+</script>
+{% endif %}
+{% if still_learning %}
+<script>
+  // Load the slow parts, then swap in the updated result.
+  (function () {
+    var note = document.getElementById('learning');
+    function stop(text) { if (note) note.textContent = text; }
+    fetch('{% url "job_feasibility_learn" %}?url={{ url|urlencode:"" }}')
+      .then(function (r) { return r.json(); })
+      .then(function (learned) {
+        return fetch(location.href).then(function (r) { return r.text(); }).then(function (html) {
+          var fresh = new DOMParser().parseFromString(html, 'text/html').getElementById('result');
+          if (!fresh) return stop('The result could not be updated. Reload the page to try again.');
+          var open = document.querySelector('[data-toggle-text][aria-expanded=true]');
+          document.getElementById('result').replaceWith(fresh);
+          if (open) document.querySelector('[data-toggle-text]').click();
+          note = document.getElementById('learning');
+          var names = { proposals: 'your past proposals', market: 'similar posts' };
+          var failed = Object.keys(learned.failed || {}).map(function (k) { return names[k]; });
+          stop(failed.length ? 'Could not load ' + failed.join(' and ') + '.' : 'No similar posts to compare with.');
+        });
+      })
+      .catch(function () { stop('Your past proposals and similar posts could not be loaded.'); });
+  })();
+</script>
+{% endif %}
 {% endblock %}

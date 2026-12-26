@@ -1,0 +1,39 @@
+{% load humanize %}
+<h4>Posts for your skills, last {{ days }} days</h4>
+{% if error %}
+<p class="text-danger" role="alert">Upwork's job search failed: {{ error|truncatechars:200 }}</p>
+{% elif not skills %}
+<p class="text-muted">No skills could be read from your Upwork profile, so there is nothing to search for.</p>
+{% else %}
+<p class="text-muted small">
+  {{ good }} worth a look out of {{ total }} post{{ total|pluralize }} that ask for a skill on your profile. {{ skipped }} scored Skip.
+  Posts you applied to or answered “Not for me” are left out.
+  {% if updated %}Updated {{ updated|timesince }} ago.{% endif %}
+</p>
+{% for r in rows %}{% with j=r.job res=r.result %}
+<div class="match d-flex">
+  <div class="match-verdict match-{{ res.verdict }}"><strong>{{ res.verdict_label }}</strong>{% if res.score is not None %}<div>{{ res.score }}<span class="text-muted small">/100</span></div>{% endif %}</div>
+  <div class="flex-grow-1">
+    <a href="{% url 'job_feasibility' %}?url={{ j.url|urlencode:'' }}{% if typed_rate %}&amp;rate={{ typed_rate|floatformat:'-2u' }}{% endif %}">{{ j.title }}</a>
+    <a class="small text-muted ml-1" href="{{ j.url }}" target="_blank" rel="noopener" aria-label="Open on Upwork: {{ j.title }}"><i class="fa fa-external-link" aria-hidden="true"></i></a>
+    <div class="small text-muted">
+      {% if j.type == "FIXED" %}${{ j.fixed_amount|floatformat:0|intcomma }} fixed{% elif j.hourly_max %}{% if j.hourly_min != j.hourly_max %}${{ j.hourly_min|floatformat:"-2" }}–{% endif %}${{ j.hourly_max|floatformat:"-2" }}/hr{% else %}Hourly, no budget{% endif %}
+      · {{ j.applicants }} applicant{{ j.applicants|pluralize }}
+      {% if j.published_at %}· posted {{ j.published_at|timesince }} ago{% endif %}
+      · ${{ j.client_spent|floatformat:0|intcomma }} spent{% if j.client_country != "Unknown" %}, {{ j.client_country }}{% endif %}
+      {% if res.scam.level != "low" %}· <span class="text-danger">scam risk {{ res.scam.pct }}%</span>{% endif %}
+    </div>
+    <div class="mt-1">{% for s in res.skills.matched %}<span class="badge badge-success skill">{{ s }}</span> {% endfor %}</div>
+    {% if res.cons %}<div class="small mt-1">{{ res.cons.0.label }}: {{ res.cons.0.detail }}</div>{% endif %}
+  </div>
+</div>
+{% endwith %}{% empty %}
+<p>No post from the last {{ days }} days is worth a look right now.</p>
+{% endfor %}
+<p class="small text-muted mt-2">
+  {% if good > limit %}Showing the best {{ limit }}. {% endif %}A quick score from search results: open a post to add the client's past hires and requirements, which can change it.
+  {% if partial %}Only the newest 200 posts were read for {{ partial|join:", " }}.{% endif %}
+  {% if failed %}Could not search for {{ failed|join:", " }}.{% endif %}
+  {% if no_proposals %}Your past proposals could not be loaded, so posts you applied to may appear.{% endif %}
+</p>
+{% endif %}

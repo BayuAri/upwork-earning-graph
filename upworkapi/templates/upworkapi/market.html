@@ -81,7 +81,7 @@
           Rate premium compares the median hourly budget of jobs that mention a skill with the median of all hourly jobs
           (${{ insight.hourly_budget.median|default:"–" }}/hr). {{ insight.hourly_no_budget_share }}% of hourly jobs state no budget.
         </p>
-        <table class="table table-sm">
+        <div class="table-responsive"><table class="table table-sm">
           <thead><tr><th>Skill</th><th class="text-right">Jobs</th><th class="text-right">Share</th>
             <th class="text-right">Median hourly</th><th class="text-right">Rate premium</th><th class="text-right">Median applicants</th></tr></thead>
           <tbody>
@@ -98,19 +98,19 @@
             </tr>
           {% endfor %}
           </tbody>
-        </table>
+        </table></div>
       </div></div></div>
     </div>
 
     <div class="row">
       <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
         <h5>Client quality</h5>
-        <table class="table table-sm mb-0">
+        <div class="table-responsive"><table class="table table-sm mb-0">
           <tr><td>Payment verified</td><td class="text-right">{{ insight.verified_share }}%</td></tr>
           <tr><td>Has hired before</td><td class="text-right">{{ insight.hired_before_share }}%</td></tr>
           <tr><td>Median lifetime spend</td><td class="text-right">{% if insight.client_spend %}${{ insight.client_spend.median|intcomma }}{% else %}–{% endif %}</td></tr>
           <tr><td>Hourly / fixed</td><td class="text-right">{{ insight.hourly_share }}% / {{ insight.fixed_share }}%</td></tr>
-        </table>
+        </table></div>
       </div></div></div>
       <div class="col-lg-4 mb-3"><div class="card"><div class="card-body">
         <h5>Experience level asked</h5>
@@ -125,7 +125,7 @@
     <div class="card mb-4"><div class="card-body">
       <h5>Best opportunities right now</h5>
       <p class="small text-muted mb-2">Score = budget relative to the market × client quality (verified, hire rate, spend, rating) ÷ competition.</p>
-      <table class="table table-sm">
+      <div class="table-responsive"><table class="table table-sm">
         <thead><tr><th>Job</th><th>Budget</th><th class="text-right">Applicants</th><th class="text-right">Client spend</th><th class="text-right">Heat</th></tr></thead>
         <tbody>
         {% for j in insight.opportunities %}
@@ -139,7 +139,7 @@
           </tr>
         {% endfor %}
         </tbody>
-      </table>
+      </table></div>
     </div></div>
     {% endif %}
   </div>

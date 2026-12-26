@@ -331,9 +331,6 @@ $(function () {
       exporting: { enabled: false }
     });
 
-	    setTimeout(function () { yearlyPie.reflow(); }, 0);
-	    window.addEventListener('resize', function () { yearlyPie.reflow(); });
-	    window.addEventListener('orientationchange', function () { yearlyPie.reflow(); });
 
 	  } catch (e) {
     console.error(e);

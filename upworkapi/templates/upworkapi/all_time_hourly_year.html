@@ -92,7 +92,7 @@
   (function () {
     var baseUrl = "{% url 'all_time_hourly_graph' %}";
     try {
-      window.history.replaceState({}, document.title, baseUrl);
+      {% if not desktop_app %}window.history.replaceState({}, document.title, baseUrl);{% endif %}
     } catch (e) {}
   })();
 </script>
@@ -257,9 +257,6 @@ $(function () {
       exporting: { enabled: false }
     });
 
-    setTimeout(function () { yearlyPie.reflow(); }, 0);
-    window.addEventListener('resize', function () { yearlyPie.reflow(); });
-    window.addEventListener('orientationchange', function () { yearlyPie.reflow(); });
 
   } catch (e) {
     console.error(e);

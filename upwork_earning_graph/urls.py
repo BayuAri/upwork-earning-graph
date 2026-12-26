@@ -86,6 +86,27 @@ urlpatterns = [
         RedirectView.as_view(pattern_name="market_insight", query_string=True),
     ),
     path("market/feasibility/", feasibility.job_feasibility, name="job_feasibility"),
+    path("market/feasibility/jobs/", feasibility.job_matches, name="job_matches"),
+    path(
+        "market/feasibility/learn/",
+        feasibility.job_feasibility_learn,
+        name="job_feasibility_learn",
+    ),
+    path(
+        "market/feasibility/country/",
+        feasibility.job_feasibility_country,
+        name="job_feasibility_country",
+    ),
+    path(
+        "market/feasibility/activity/",
+        feasibility.job_feasibility_activity,
+        name="job_feasibility_activity",
+    ),
+    path(
+        "market/feasibility/answer/",
+        feasibility.job_feasibility_answer,
+        name="job_feasibility_answer",
+    ),
     path("proposals/", proposals.my_proposals, name="my_proposals"),
     path(
         "earning/<int:year>/<int:month>/client/<str:client_name>/",

@@ -10,6 +10,13 @@ VENV=build/desktop-venv
 APP="dist/Earning Graph.app"
 DMG="dist/Earning-Graph-$APP_VERSION-$(uname -m).dmg"
 
+# The app reads its own files on every page load, so replacing them while it
+# runs crashes it.
+if pgrep -qf "$PWD/$APP/Contents/MacOS/"; then
+  echo "Quit Earning Graph first: it is running from $PWD/dist." >&2
+  exit 1
+fi
+
 [ -d "$VENV" ] || python3.12 -m venv "$VENV"
 if ! cmp -s desktop/requirements.txt "$VENV/installed.txt"; then
   "$VENV/bin/pip" install -q --disable-pip-version-check -r desktop/requirements.txt
@@ -37,6 +44,14 @@ export PYTHONPATH="$PWD" EARNING_GRAPH_HOME="$BUILD_HOME" DJANGO_SETTINGS_MODULE
   --distpath dist --workpath build/pyinstaller desktop/EarningGraph.spec
 rm -rf "dist/Earning Graph"
 
+# PyInstaller only warns when signing fails, which can happen once in a while
+# with a real certificate (it signs some 100 files and asks Apple for the time).
+for _ in 1 2; do
+  codesign --verify --deep --strict "$APP" 2>/dev/null && break
+  [ -n "${SIGN_IDENTITY:-}" ] || break
+  echo "Signing again" >&2
+  codesign -s "$SIGN_IDENTITY" --force --timestamp --options=runtime --deep "$APP" || true
+done
 codesign --verify --deep --strict "$APP"
 "$APP/Contents/MacOS/Earning Graph" --smoke-test
 

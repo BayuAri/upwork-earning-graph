@@ -1,7 +1,7 @@
 /* Customize container */
 @media (min-width: 768px) {
   .container {
-    max-width: 760px;
+    max-width: 960px;
   }
   .jumbotron h1, .jumbotron .h1 {
     font-size: 63px;
@@ -54,4 +54,17 @@ img.avatar {
 
 .fa {
   font-family: 'FontAwesome' !important;
+}
+
+/* Wide tables: tighter in a narrow window, and they scroll on their own
+   instead of pushing the page sideways. */
+@media (max-width: 1300px) {
+  .data-table th { white-space: normal !important; }
+  .data-table .num, .data-table .txt { padding-left: .6rem !important; }
+}
+
+/* On a phone the user menu spans the screen, wherever its button wraps to. */
+@media (max-width: 767.98px) {
+  .nav .dropdown { position: static; }
+  .nav .dropdown-menu { left: 1rem; right: 1rem; }
 }

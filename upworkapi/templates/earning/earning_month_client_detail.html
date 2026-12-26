@@ -43,7 +43,7 @@
   (function () {
     var baseUrl = "{% url 'earning_graph' %}";
     try {
-      window.history.replaceState({}, document.title, baseUrl);
+      {% if not desktop_app %}window.history.replaceState({}, document.title, baseUrl);{% endif %}
     } catch (e) {}
   })();
 </script>

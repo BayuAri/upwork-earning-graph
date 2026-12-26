@@ -234,9 +234,6 @@
         series: [{ name: 'Hours', data: pieData }],
         exporting: { enabled: false }
       });
-      setTimeout(function () { timeReportPie.reflow(); }, 0);
-      window.addEventListener('resize', function () { timeReportPie.reflow(); });
-      window.addEventListener('orientationchange', function () { timeReportPie.reflow(); });
     } catch (e) {}
   });
 </script>

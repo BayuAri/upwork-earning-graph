@@ -86,7 +86,7 @@ def _load(request, access_token, search):
     """Fetch (or reuse) the raw search result; raises MarketApiError."""
     tenant_id = request.session.get("tenant_id")
     key = _cache_key(tenant_id, search)
-    result = cache.get(key)
+    result = None if request.GET.get("refresh") else cache.get(key)
     if result is None:
         result = fetch_jobs(access_token, tenant_id, search, days=HIRE_DAYS)
         cache.set(key, result, MARKET_CACHE_SECONDS)
